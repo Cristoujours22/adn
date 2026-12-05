@@ -3,6 +3,10 @@ import {
   mergeIdenticalPlanGroups,
   splitPlanUnits
 } from '../../utils/servicePlans';
+import {
+  createServicePlanFilename,
+  downloadServicePlanSvg
+} from '../../utils/servicePlanExport';
 import ServicePlanCanvas from './ServicePlanCanvas';
 import styles from './ServicePlanEditor.module.css';
 
@@ -69,7 +73,9 @@ const ServicePlanEditor = ({
     plan?.groups?.[0]?.operations?.[0]?.id || null
   );
   const [selectedUnits, setSelectedUnits] = useState([]);
+  const [exportStatus, setExportStatus] = useState(null);
   const closeButtonRef = useRef(null);
+  const canvasRef = useRef(null);
 
   useEffect(() => {
     if (!isOpen || !plan) return;
@@ -78,6 +84,7 @@ const ServicePlanEditor = ({
     setSelectedGroupId(nextDraft.groups?.[0]?.id || null);
     setSelectedOperationId(nextDraft.groups?.[0]?.operations?.[0]?.id || null);
     setSelectedUnits([]);
+    setExportStatus(null);
     requestAnimationFrame(() => closeButtonRef.current?.focus());
   }, [isOpen, plan]);
 
@@ -114,6 +121,7 @@ const ServicePlanEditor = ({
     setSelectedGroupId(group.id);
     setSelectedOperationId(group.operations?.[0]?.id || null);
     setSelectedUnits([]);
+    setExportStatus(null);
   };
 
   const chooseGeometry = (geometryId) => {
@@ -124,6 +132,7 @@ const ServicePlanEditor = ({
       selectedOperation.id,
       (operation) => ({ ...operation, geometryId: geometryId || null, parameters: {} })
     ));
+    setExportStatus(null);
   };
 
   const changeParameter = (parameterId, value) => {
@@ -141,6 +150,7 @@ const ServicePlanEditor = ({
         }
       })
     ));
+    setExportStatus(null);
   };
 
   const toggleUnit = (unitIndex) => {
@@ -156,6 +166,7 @@ const ServicePlanEditor = ({
     const nextDraft = splitPlanUnits(draft, selectedUnits);
     setDraft(nextDraft);
     setSelectedUnits([]);
+    setExportStatus(null);
   };
 
   const mergeGroups = () => {
@@ -165,6 +176,15 @@ const ServicePlanEditor = ({
     setSelectedGroupId(nextGroup?.id || null);
     setSelectedOperationId(nextGroup?.operations?.[0]?.id || null);
     setSelectedUnits([]);
+    setExportStatus(null);
+  };
+
+  const handleExport = () => {
+    const result = downloadServicePlanSvg(
+      canvasRef.current,
+      createServicePlanFilename(row?.detalle)
+    );
+    setExportStatus(result.ok ? 'SVG descargado.' : result.error);
   };
 
   return (
@@ -188,7 +208,17 @@ const ServicePlanEditor = ({
       </header>
 
       <div className={styles.body}>
-        <ServicePlanCanvas piece={draft.piece} operation={selectedOperation} />
+        <ServicePlanCanvas
+          piece={draft.piece}
+          operation={selectedOperation}
+          svgRef={canvasRef}
+        />
+        <button type="button" className={styles.secondary} onClick={handleExport}>
+          Descargar SVG
+        </button>
+        {exportStatus && (
+          <p className={styles.status} role="status" aria-live="polite">{exportStatus}</p>
+        )}
 
         <section className={styles.section} aria-labelledby="service-plan-groups">
           <div className={styles.sectionHeading}>
@@ -253,7 +283,10 @@ const ServicePlanEditor = ({
                   <span>Servicio</span>
                   <select
                     value={selectedOperation.id}
-                    onChange={(event) => setSelectedOperationId(event.target.value)}
+                    onChange={(event) => {
+                      setSelectedOperationId(event.target.value);
+                      setExportStatus(null);
+                    }}
                   >
                     {selectedGroup.operations.map((operation) => (
                       <option key={operation.id} value={operation.id}>{operation.serviceId}</option>
