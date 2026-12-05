@@ -14,7 +14,10 @@ import { deterministicServiceId, hydrateDespieceSchema } from './utils/moduleIde
 import ServicesCarousel from './components/Despieces/ServicesCarousel';
 import FindReplaceModal from './components/Despieces/FindReplaceModal';
 import ModuleRenameModal from './components/Despieces/ModuleRenameModal';
-import { persistDespieceSnapshot } from './services/despiecePersistence';
+import {
+  FIRESTORE_DOCUMENT_TOO_LARGE_ERROR_CODE,
+  persistDespieceSnapshot
+} from './services/despiecePersistence';
 import {
   DEFAULT_MODULE_DETECTION_CONFIG,
   buildModuleDetectionMetadata,
@@ -39,6 +42,7 @@ import { resolveServiceCatalog } from './utils/serviceCatalog';
 import {
   applyServicePlanToDespieces,
   cloneServicePlan,
+  compactServicePlansInDespieces,
   createServicePlanSeed,
   synchronizeServicePlanWithRow
 } from './utils/servicePlans';
@@ -111,7 +115,7 @@ export const canCreateSuperGroup = (rows = [], rowSelection, configuration) => (
 );
 
 export const buildVersionSnapshot = (datos = {}, configuration) => ({
-  datos: datos.despieces,
+  datos: compactServicePlansInDespieces(datos.despieces),
   serviciosGuardados: datos.servicios,
   proyecto: datos.proyecto,
   cliente: datos.cliente,
@@ -847,6 +851,10 @@ const ModeloDespiece = () => {
           setServiceSelectionAlert(error.message);
           return;
         }
+        if (error.code === FIRESTORE_DOCUMENT_TOO_LARGE_ERROR_CODE) {
+          setServiceSelectionAlert(error.message);
+          return;
+        }
         console.error('Could not persist service selection:', error);
         setServiceSelectionAlert('Could not save the service selection. Try again.');
       }
@@ -1357,7 +1365,11 @@ const ModeloDespiece = () => {
         if (!isAutoSave) alert(documentId ? 'Despiece actualizado exitosamente.' : 'Despiece guardado exitosamente en Firestore.');
     } catch (error) {
         console.error('Error al guardar en Firestore:', error.message, error.stack);
-        if (!isAutoSave) alert('Hubo un error al guardar el despiece. Revisa la consola para más detalles.');
+        if (!isAutoSave) {
+            alert(error.code === FIRESTORE_DOCUMENT_TOO_LARGE_ERROR_CODE
+              ? error.message
+              : 'Hubo un error al guardar el despiece. Revisa la consola para más detalles.');
+        }
     }
   }, [despieces, projectName, clientName, currentUser, services, moduleDetectionConfig]); // eslint-disable-line react-hooks/exhaustive-deps
 
