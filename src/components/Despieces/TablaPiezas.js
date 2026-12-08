@@ -529,6 +529,17 @@ const TablaPiezas = ({
                         {renderCell('a2', estilos.inputCorto)}
                         <div className={`${estilos.celdaDespiece} ${estilos.moduleActionsCell}`}>
                             <div style={{ width: '100%', height: '100%', position: 'relative', boxSizing: 'border-box', display: 'flex', flexDirection: 'row', gap: '8px', justifyContent: 'center', alignItems: 'center', padding: '0 5px' }}>
+                                {canOpenServicePlan(safeRow, services || []) && (
+                                    <button
+                                        type="button"
+                                        aria-label="Abrir plano de servicios"
+                                        title="Abrir plano de servicios"
+                                        onClick={() => onOpenServicePlan?.(safeRow, index)}
+                                        style={{ width: 'auto', minWidth: 'unset', margin: 0, padding: '4px 6px', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#1a73e8', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', boxSizing: 'border-box', boxShadow: '0 1px 2px rgba(0,0,0,0.1)' }}
+                                    >
+                                        <FaRulerCombined size={12} aria-hidden="true" />
+                                    </button>
+                                )}
                                 {(() => {
                                 const actions = [];
                                 const matchResult = findServiceMatches(safeRow.detalle || '', services || []);

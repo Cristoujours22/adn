@@ -11,7 +11,7 @@ ADN es una aplicación desarrollada para ayudar a diseñadores y asesores de ven
 - Importación y exportación de archivos XML para los despieces.
 - Identificación y conteo de servicios especiales como nariz, curva, senchamannual, etc.
 - Visualización de archivos guardados.
-- Conexión segura a Firebase para autenticación y almacenamiento.
+- Conexión segura a Firebase para autenticación y persistencia de proyectos en Firestore; los planos SVG se descargan localmente sin Firebase Storage.
 - Interfaz amigable desarrollada con React.
 - **Optimización de corte de tableros**: La aplicación calcula automáticamente cuántos tableros de melamina son necesarios para una lista de piezas dadas, minimizando el desperdicio de material.
 - **Historial de cambios**: Los diseñadores pueden ver los cambios realizados en cada despiece, con detalles sobre el usuario y la fecha.
@@ -86,7 +86,9 @@ Un servicio importado puede declarar un `planProfile` neutral con su alcance, mo
 
 En la grilla de despiece, hacé clic derecho sobre **Detalle** cuando la fila contenga un servicio detectado o represente más de una pieza. Desde el menú podés abrir el plano, elegir una geometría, ingresar medidas en milímetros y separar unidades que necesiten configuraciones diferentes. Las piezas idénticas comparten inicialmente un solo plano.
 
-Las cotas generales se dibujan por fuera de la pieza. Los planos quedan guardados dentro de la fila del despiece y se sincronizan con sus dimensiones, cantidad y servicios cuando se vuelven a abrir.
+Las cotas generales se dibujan por fuera de la pieza. Cada plano editable se persiste como JSON compacto embebido en `fila.servicePlan`: conserva la versión, unidades, servicio, geometría seleccionada, parámetros y el mínimo snapshot de la geometría autoral; no guarda el perfil completo del catálogo. Las filas y nomenclaturas legadas siguen siendo compatibles, y la geometría original elegida por el usuario se conserva al reabrir aunque el perfil del servicio se vuelva a hidratar.
+
+Aplicar un plano cambia el proyecto en memoria. Usá **Guardar Despiece** para cruzar el límite público de guardado explícito en Firestore; las ediciones normales del proyecto también cuentan con autoguardado con debounce de 10 segundos. **Descargar SVG** serializa sólo el plano seleccionado, crea un archivo `.svg` standalone desde un `Blob` y un `blob:` URL del navegador, y no realiza solicitudes a Firebase Storage ni a ningún exportador del servidor.
 
 **Diseñador**: Los diseñadores pueden crear despieces, cargar archivos XML, y editar las piezas con detalles como material, medidas y servicios especiales.
 
