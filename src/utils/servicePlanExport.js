@@ -3,10 +3,6 @@ const DEFAULT_FILENAME = 'plano-servicios.svg';
 const MISSING_SVG_ERROR = 'No se pudo descargar el plano SVG porque el plano no está renderizado.';
 const EXPORT_ERROR = 'No se pudo descargar el plano SVG.';
 
-const getGlobal = (name) => (
-  typeof globalThis === 'undefined' ? undefined : globalThis[name]
-);
-
 const isSvgElement = (element) => {
   const nodeName = String(element?.localName || element?.nodeName || '').toLowerCase();
   return nodeName === 'svg';
@@ -62,10 +58,14 @@ export const createServicePlanFilename = (detail) => {
 export const downloadServicePlanSvg = (svgElement, filename = DEFAULT_FILENAME, platform = {}) => {
   if (!isSvgElement(svgElement)) return { ok: false, error: MISSING_SVG_ERROR };
 
-  const XmlSerializer = platform.XMLSerializer || getGlobal('XMLSerializer');
-  const BlobConstructor = platform.Blob || getGlobal('Blob');
-  const Url = platform.URL || getGlobal('URL');
-  const document = platform.document || getGlobal('document');
+  const XmlSerializer = platform.XMLSerializer
+    || (typeof XMLSerializer === 'undefined' ? undefined : XMLSerializer);
+  const BlobConstructor = platform.Blob
+    || (typeof Blob === 'undefined' ? undefined : Blob);
+  const Url = platform.URL
+    || (typeof URL === 'undefined' ? undefined : URL);
+  const documentApi = platform.document
+    || (typeof document === 'undefined' ? undefined : document);
   let objectUrl = null;
   let anchor = null;
 
@@ -75,19 +75,19 @@ export const downloadServicePlanSvg = (svgElement, filename = DEFAULT_FILENAME, 
     if (!Url || typeof Url.createObjectURL !== 'function' || typeof Url.revokeObjectURL !== 'function') {
       throw new Error('Object URLs are unavailable.');
     }
-    if (!document?.body || typeof document.createElement !== 'function') {
+    if (!documentApi?.body || typeof documentApi.createElement !== 'function') {
       throw new Error('The document is unavailable.');
     }
 
     const serializedSvg = makeStandaloneSvg(new XmlSerializer().serializeToString(svgElement));
     const blob = new BlobConstructor([serializedSvg], { type: 'image/svg+xml;charset=utf-8' });
     objectUrl = Url.createObjectURL(blob);
-    anchor = document.createElement('a');
+    anchor = documentApi.createElement('a');
     anchor.href = objectUrl;
     anchor.download = normalizeFilename(filename);
     anchor.setAttribute('aria-hidden', 'true');
     anchor.style.display = 'none';
-    document.body.appendChild(anchor);
+    documentApi.body.appendChild(anchor);
     anchor.click();
 
     return { ok: true, filename: anchor.download };
@@ -96,7 +96,7 @@ export const downloadServicePlanSvg = (svgElement, filename = DEFAULT_FILENAME, 
   } finally {
     if (anchor) {
       if (typeof anchor.remove === 'function') anchor.remove();
-      else if (typeof document?.body?.removeChild === 'function') document.body.removeChild(anchor);
+      else if (typeof documentApi?.body?.removeChild === 'function') documentApi.body.removeChild(anchor);
     }
     if (objectUrl) Url.revokeObjectURL(objectUrl);
   }
