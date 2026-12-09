@@ -9,6 +9,65 @@ const TEST_USER = Object.freeze({
   password: 'adn-e2e-password-not-secret'
 });
 
+const E2E_SERVICE_PLAN_PROFILES = Object.freeze({
+  SENCHACURVA: {
+    scope: 'outer-contour',
+    mode: 'selectable',
+    geometries: [
+      {
+        id: 'rounded-corners',
+        label: 'Esquinas redondeadas',
+        primitive: 'rounded-corners',
+        parameters: [
+          { id: 'radius', label: 'Radio', kind: 'radius', unit: 'mm', required: true }
+        ]
+      },
+      {
+        id: 'chamfer',
+        label: 'Chaflán',
+        primitive: 'chamfer',
+        parameters: [
+          { id: 'size', label: 'Tamaño', kind: 'length', unit: 'mm', required: true }
+        ]
+      }
+    ]
+  },
+  CSCURVA1: {
+    scope: 'surface',
+    mode: 'selectable',
+    geometries: [
+      {
+        id: 'circle',
+        label: 'Círculo',
+        primitive: 'circle',
+        parameters: [
+          { id: 'diameter', label: 'Diámetro', kind: 'diameter', unit: 'mm', required: true }
+        ]
+      },
+      {
+        id: 'chamfer',
+        label: 'Chaflán',
+        primitive: 'chamfer',
+        parameters: [
+          { id: 'size', label: 'Tamaño', kind: 'length', unit: 'mm', required: true }
+        ]
+      }
+    ]
+  }
+});
+
+const createE2EProjectData = (userId) => {
+  const project = createAdnProjectData(userId);
+  return {
+    ...project,
+    serviciosGuardados: project.serviciosGuardados.map((service) => (
+      E2E_SERVICE_PLAN_PROFILES[service.nomenclatura]
+        ? { ...service, planProfile: E2E_SERVICE_PLAN_PROFILES[service.nomenclatura] }
+        : service
+    ))
+  };
+};
+
 async function requestJson(url, options = {}) {
   const response = await fetch(url, {
     ...options,
@@ -123,7 +182,7 @@ async function seedEmulatorData() {
   await writeFirestoreDocument(
     'despieces',
     ADN_PROJECT_ID,
-    createAdnProjectData(account.localId)
+    createE2EProjectData(account.localId)
   );
 
   return { ...TEST_USER, uid: account.localId, projectId: ADN_PROJECT_ID };
