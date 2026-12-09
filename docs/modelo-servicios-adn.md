@@ -96,6 +96,14 @@ El producto admite únicamente diccionarios neutrales definidos por el usuario. 
 
 Una fila puede representar varias piezas. Todas comparten inicialmente el mismo plano; las unidades que requieran otra geometría se separan en grupos independientes. El plano se guarda en `fila.servicePlan` y conserva sólo identificadores estables, geometría seleccionada, parámetros y unidades representadas.
 
+### Persistencia, compatibilidad y exportación
+
+- `fila.servicePlan` es un JSON compacto embebido dentro del documento del proyecto. Su snapshot guarda versión, grupos y unidades, identificadores de servicio, `geometryId`, parámetros y la definición mínima de la geometría elegida; al persistir se elimina el `planProfile` completo para mantener el documento pequeño.
+- Las filas sin `servicePlan` y los servicios con nomenclaturas legadas siguen siendo válidos. ADN vuelve a detectar el servicio desde el detalle y puede crear un plan nuevo sin romper proyectos anteriores.
+- Al reabrir, el perfil actual del catálogo aporta las opciones disponibles, pero la definición geométrica autorada guardada en el snapshot tiene prioridad. Así se conservan la geometría original, sus parámetros y las dimensiones de la pieza.
+- **Aplicar plano** actualiza el estado en memoria. **Guardar Despiece** es el límite público de guardado explícito del proyecto en Firestore; las ediciones normales también cuentan con un autoguardado con debounce de 10 segundos.
+- **Descargar SVG** serializa únicamente el canvas del plano seleccionado, lo completa como SVG standalone con sus dimensiones y lo descarga desde un `Blob`/`blob:` URL local. No usa Firebase Storage ni un proceso de exportación en servidor.
+
 ### Proceso de importación
 
 ```mermaid

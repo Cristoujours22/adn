@@ -18,6 +18,8 @@ describe('ServicePlanCanvas', () => {
     const canvas = screen.getByRole('img', { name: /plano cad de pieza/i });
 
     expect(canvas).toHaveAttribute('viewBox', '0 0 520 400');
+    expect(canvas).toHaveAttribute('width', '520');
+    expect(canvas).toHaveAttribute('height', '400');
     expect(canvas).toHaveTextContent('1200 mm');
     expect(canvas).toHaveTextContent('800 mm');
     expect(screen.getByTestId('service-plan-geometry-circle')).toBeInTheDocument();
