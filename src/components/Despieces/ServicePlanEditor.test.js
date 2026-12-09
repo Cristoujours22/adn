@@ -169,4 +169,70 @@ describe('ServicePlanEditor', () => {
     expect(screen.getByRole('status')).toHaveTextContent(/no tiene geometrías declaradas/i);
     expect(screen.getByRole('button', { name: /aplicar plano/i })).toBeDisabled();
   });
+
+  test('downloads the currently selected rendered plan as an SVG', () => {
+    const originalXmlSerializer = global.XMLSerializer;
+    const originalBlob = global.Blob;
+    const originalUrl = global.URL;
+    const originalWindowXmlSerializer = window.XMLSerializer;
+    const originalWindowBlob = window.Blob;
+    const originalWindowUrl = window.URL;
+    const originalAnchorClick = HTMLAnchorElement.prototype.click;
+    const nativeXmlSerializer = window.XMLSerializer;
+    const serialized = jest.fn((svg) => new nativeXmlSerializer().serializeToString(svg));
+    const blobs = [];
+    const BlobMock = jest.fn((parts, options) => {
+      const blob = { parts, options };
+      blobs.push(blob);
+      return blob;
+    });
+    const URLMock = {
+      createObjectURL: jest.fn(() => 'blob:service-plan'),
+      revokeObjectURL: jest.fn()
+    };
+
+    try {
+      global.XMLSerializer = jest.fn(() => ({ serializeToString: serialized }));
+      global.Blob = BlobMock;
+      global.URL = URLMock;
+      window.XMLSerializer = global.XMLSerializer;
+      window.Blob = BlobMock;
+      window.URL = URLMock;
+      HTMLAnchorElement.prototype.click = jest.fn();
+
+      render(
+        <ServicePlanEditor
+          isOpen
+          plan={plan}
+          row={{ detalle: 'Divisor curva' }}
+          onApply={jest.fn()}
+          onClose={jest.fn()}
+        />
+      );
+
+      fireEvent.change(screen.getByRole('combobox', { name: 'Geometría' }), { target: { value: 'rounded-corners' } });
+      fireEvent.change(screen.getByLabelText('Radio (mm)'), { target: { value: '80' } });
+      fireEvent.click(screen.getByRole('button', { name: /descargar svg/i }));
+
+      expect(serialized).toHaveBeenCalledWith(screen.getByRole('img', { name: /plano cad de pieza/i }));
+      expect(blobs).toHaveLength(1);
+      expect(blobs[0].options).toEqual({ type: 'image/svg+xml;charset=utf-8' });
+      expect(blobs[0].parts[0]).toContain('viewBox="0 0 520 400"');
+      expect(blobs[0].parts[0]).toContain('width="520"');
+      expect(blobs[0].parts[0]).toContain('height="400"');
+      expect(blobs[0].parts[0]).toContain('data-geometry-primitive="rounded-corners"');
+      expect(blobs[0].parts[0]).toContain('data-radius-mm="80"');
+      expect(URLMock.createObjectURL).toHaveBeenCalledWith(blobs[0]);
+      expect(URLMock.revokeObjectURL).toHaveBeenCalledWith('blob:service-plan');
+      expect(screen.getByText(/svg descargado/i)).toBeInTheDocument();
+    } finally {
+      global.XMLSerializer = originalXmlSerializer;
+      global.Blob = originalBlob;
+      global.URL = originalUrl;
+      window.XMLSerializer = originalWindowXmlSerializer;
+      window.Blob = originalWindowBlob;
+      window.URL = originalWindowUrl;
+      HTMLAnchorElement.prototype.click = originalAnchorClick;
+    }
+  });
 });

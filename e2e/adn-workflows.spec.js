@@ -1,3 +1,4 @@
+const fs = require('node:fs/promises');
 const { test, expect } = require('./support/fixtures');
 const {
   POSITIVE_SERVICE_NOMENCLATURES
@@ -47,6 +48,17 @@ const openServiceEditor = async (page) => {
 const closeServiceEditor = async (modal) => {
   await modal.locator('button').first().click();
   await expect(modal).toBeHidden();
+};
+
+const openPlanEditor = async (page) => {
+  const detail = page.locator('#detalle-0');
+  const row = detail.locator('xpath=ancestor::div[contains(@class,"filaDespiece")][1]');
+  const openButton = row.getByRole('button', { name: 'Abrir plano de servicios' });
+  await expect(openButton).toBeVisible();
+  await openButton.click();
+  const editor = page.getByRole('dialog', { name: /Plano de servicios/ });
+  await expect(editor).toBeVisible();
+  return editor;
 };
 
 const assertGroupedOrder = async (page) => {
@@ -270,6 +282,83 @@ test.describe('ADN browser workflows', () => {
     await expect(page.getByRole('row', { name: /Supergrupo/ })).toHaveCount(0);
     await assertGroupedOrder(page);
     expect(await getTotalPieces(page)).toBe(totalBefore);
+  });
+
+  test('saves, reloads, and downloads the selected service plan locally as standalone SVG', async ({ authenticatedPage: page }) => {
+    const observedRemoteExportRequests = [];
+    page.on('request', (request) => {
+      const url = request.url();
+      if (/(?:127\.0\.0\.1:9199|firebasestorage\.googleapis\.com|storage\.googleapis\.com|\/exports?(?:[/?#]|$)|\.svg(?:[?#]|$))/i.test(url)) {
+        observedRemoteExportRequests.push(url);
+      }
+    });
+
+    let editor = await openPlanEditor(page);
+    const editorZIndex = await editor.evaluate((element) => Number(getComputedStyle(element).zIndex));
+    const appFooterZIndex = await page.locator('[class*="footerDespiece"]').evaluate(
+      (element) => Number(getComputedStyle(element).zIndex)
+    );
+    expect(editorZIndex).toBeGreaterThan(appFooterZIndex);
+    const serviceSelect = editor.locator('select').first();
+    const geometrySelect = editor.getByRole('combobox', { name: 'Geometría' });
+
+    await expect(serviceSelect).toHaveValue('operation-1');
+    await expect(serviceSelect.locator('option:checked')).toHaveText('SENCHACURVA');
+    await geometrySelect.selectOption('rounded-corners');
+    await editor.getByLabel('Radio (mm)').fill('37');
+
+    await serviceSelect.selectOption({ label: 'CSCURVA1' });
+    await geometrySelect.selectOption('circle');
+    await editor.getByLabel('Diámetro (mm)').fill('120');
+    await serviceSelect.selectOption({ label: 'SENCHACURVA' });
+    await expect(geometrySelect).toHaveValue('rounded-corners');
+    await expect(editor.getByLabel('Radio (mm)')).toHaveValue('37');
+
+    await editor.getByRole('button', { name: 'Aplicar plano' }).click();
+    await expect(editor).toBeHidden();
+    await saveProject(page);
+
+    await page.reload();
+    await waitForProject(page);
+    editor = await openPlanEditor(page);
+    await expect(editor.locator('svg')).toHaveAttribute('data-piece-length-mm', '800');
+    await expect(editor.locator('svg')).toHaveAttribute('data-piece-width-mm', '300');
+    await expect(editor.locator('[data-testid="service-plan-geometry-rounded-corners"]')).toHaveCount(1);
+    await expect(editor.locator('[data-radius-mm="37"]')).toHaveCount(1);
+
+    await editor.locator('select').first().selectOption({ label: 'CSCURVA1' });
+    await expect(editor.getByRole('combobox', { name: 'Geometría' })).toHaveValue('circle');
+    await expect(editor.getByLabel('Diámetro (mm)')).toHaveValue('120');
+    await editor.locator('select').first().selectOption({ label: 'SENCHACURVA' });
+    await expect(editor.getByRole('combobox', { name: 'Geometría' })).toHaveValue('rounded-corners');
+
+    const downloadPromise = page.waitForEvent('download');
+    await editor.getByRole('button', { name: 'Descargar SVG' }).click();
+    const download = await downloadPromise;
+    expect(download.url()).toMatch(/^blob:/);
+    expect(download.suggestedFilename()).toBe('plano-servicios-base-d1-005-pieza-sencha-curva-curva.svg');
+    const downloadedPath = await download.path();
+    expect(downloadedPath).toBeTruthy();
+    const svg = await fs.readFile(downloadedPath, 'utf8');
+
+    expect(svg).toMatch(/^<\?xml version="1\.0" encoding="UTF-8"\?>\s*<svg\b/i);
+    expect((svg.match(/<svg\b/gi) || [])).toHaveLength(1);
+    expect((svg.match(/<\/svg>/gi) || [])).toHaveLength(1);
+    expect(svg).toContain('xmlns="http://www.w3.org/2000/svg"');
+    expect(svg).toContain('width="520"');
+    expect(svg).toContain('height="400"');
+    expect(svg).toContain('viewBox="0 0 520 400"');
+    expect(svg).toContain('data-piece-length-mm="800"');
+    expect(svg).toContain('data-piece-width-mm="300"');
+    expect(svg).toContain('800 mm');
+    expect(svg).toContain('300 mm');
+    expect((svg.match(/data-geometry-primitive="rounded-corners"/g) || [])).toHaveLength(1);
+    expect(svg).toContain('data-radius-mm="37"');
+    expect(svg).not.toContain('data-geometry-primitive="circle"');
+    expect(svg).not.toMatch(/<html|<body|<script|<link/i);
+    expect(svg).not.toMatch(/(?:href|xlink:href)="https?:/i);
+    await expect(editor.getByRole('status')).toContainText('SVG descargado.');
+    expect(observedRemoteExportRequests).toEqual([]);
   });
 
   test('persists service aliases and counts non-overlapping details in an accessible summary', async ({ authenticatedPage: page }, testInfo) => {

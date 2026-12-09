@@ -304,7 +304,7 @@ const DimensionLines = ({ x, y, width, height, piece, markerId }) => {
   );
 };
 
-const ServicePlanCanvas = ({ piece, operation, plan, className = '' }) => {
+const ServicePlanCanvas = ({ piece, operation, plan, className = '', svgRef }) => {
   const titleId = `service-plan-canvas-title-${useId().replace(/:/g, '')}`;
   const descriptionId = `${titleId}-description`;
   const markerId = `${titleId}-arrow`;
@@ -351,10 +351,13 @@ const ServicePlanCanvas = ({ piece, operation, plan, className = '' }) => {
       aria-labelledby={titleId}
       className={pieceClassName}
       data-piece-length-mm={formatMillimetres(normalizedPiece.lengthMm)}
+      height={VIEWBOX_HEIGHT}
       data-piece-width-mm={formatMillimetres(normalizedPiece.widthMm)}
       preserveAspectRatio="xMidYMid meet"
+      ref={svgRef}
       role="img"
       viewBox={`0 0 ${VIEWBOX_WIDTH} ${VIEWBOX_HEIGHT}`}
+      width={VIEWBOX_WIDTH}
     >
       <title id={titleId}>Plano CAD de pieza</title>
       <desc id={descriptionId}>

@@ -17,6 +17,99 @@ const cloneValue = (value) => {
   return JSON.parse(JSON.stringify(value));
 };
 
+const isRecord = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const compactParameterDefinition = (parameter) => {
+  if (!isRecord(parameter)) return parameter;
+  const { id, label, kind, unit, required } = parameter;
+  return {
+    ...(id !== undefined ? { id } : {}),
+    ...(label !== undefined ? { label } : {}),
+    ...(kind !== undefined ? { kind } : {}),
+    ...(unit !== undefined ? { unit } : {}),
+    ...(required !== undefined ? { required } : {})
+  };
+};
+
+const compactGeometryDefinition = (geometry) => {
+  if (!isRecord(geometry)) return null;
+  return {
+    ...(geometry.id !== undefined ? { id: geometry.id } : {}),
+    ...(geometry.label !== undefined ? { label: geometry.label } : {}),
+    ...(geometry.primitive !== undefined ? { primitive: geometry.primitive } : {}),
+    parameters: Array.isArray(geometry.parameters)
+      ? geometry.parameters.map(compactParameterDefinition)
+      : []
+  };
+};
+
+const getOperationGeometryDefinition = (operation) => {
+  const savedGeometry = operation?.geometryDefinition;
+  if (savedGeometry && savedGeometry.id === operation?.geometryId) {
+    return compactGeometryDefinition(savedGeometry);
+  }
+
+  const profileGeometry = operation?.planProfile?.geometries?.find(
+    (geometry) => geometry?.id === operation?.geometryId
+  );
+  return compactGeometryDefinition(profileGeometry);
+};
+
+const mergeGeometryIntoPlanProfile = (profile, geometryDefinition) => {
+  if (!geometryDefinition) return profile ? cloneValue(profile) : null;
+
+  const nextProfile = isRecord(profile) ? cloneValue(profile) : {};
+  const geometries = Array.isArray(nextProfile.geometries) ? nextProfile.geometries : [];
+  const existingIndex = geometries.findIndex((geometry) => geometry?.id === geometryDefinition.id);
+  if (existingIndex >= 0) {
+    geometries[existingIndex] = cloneValue(geometryDefinition);
+  } else {
+    geometries.push(cloneValue(geometryDefinition));
+  }
+  return { ...nextProfile, geometries };
+};
+
+export const compactServicePlan = (plan) => {
+  if (!isRecord(plan)) return plan;
+
+  const nextPlan = cloneValue(plan);
+  return {
+    ...nextPlan,
+    groups: Array.isArray(nextPlan.groups)
+      ? nextPlan.groups.map((group) => ({
+        ...group,
+        operations: Array.isArray(group?.operations)
+          ? group.operations.map((operation) => {
+            if (!isRecord(operation)) return operation;
+            const geometryDefinition = getOperationGeometryDefinition(operation);
+            const compactOperation = { ...operation };
+            delete compactOperation.planProfile;
+            delete compactOperation.geometryDefinition;
+            return geometryDefinition
+              ? { ...compactOperation, geometryDefinition }
+              : compactOperation;
+          })
+          : group.operations
+      }))
+      : nextPlan.groups
+  };
+};
+
+export const compactServicePlansInDespieces = (despieces = []) => (
+  Array.isArray(despieces)
+    ? despieces.map((despiece) => ({
+      ...despiece,
+      filas: Array.isArray(despiece?.filas)
+        ? despiece.filas.map((row) => (
+          row?.servicePlan
+            ? { ...row, servicePlan: compactServicePlan(row.servicePlan) }
+            : row
+        ))
+        : despiece?.filas
+    }))
+    : despieces
+);
+
 export const cloneServicePlan = (plan) => cloneValue(plan);
 
 const createUnitIndexes = (quantity) => Array.from({ length: quantity }, (_, index) => index + 1);
@@ -141,18 +234,60 @@ export const splitPlanUnits = (plan, selectedUnitIndexes = []) => {
 
 const reconcileOperation = (freshOperation, existingOperation) => {
   if (!existingOperation) return freshOperation;
-  const availableGeometryIds = new Set(
-    (freshOperation.planProfile?.geometries || []).map((geometry) => geometry.id)
-  );
+
+  const savedGeometryDefinition = getOperationGeometryDefinition(existingOperation);
+  const profileSource = freshOperation.planProfile || existingOperation.planProfile;
+  const runtimeProfile = mergeGeometryIntoPlanProfile(profileSource, savedGeometryDefinition);
+  const availableGeometryIds = new Set([
+    ...(freshOperation.planProfile?.geometries || []).map((geometry) => geometry.id),
+    ...(existingOperation.planProfile?.geometries || []).map((geometry) => geometry.id),
+    ...(savedGeometryDefinition?.id ? [savedGeometryDefinition.id] : [])
+  ]);
   const canPreserveGeometry = existingOperation.geometryId
     && availableGeometryIds.has(existingOperation.geometryId);
+  const geometryDefinition = canPreserveGeometry
+    ? savedGeometryDefinition
+      || compactGeometryDefinition(runtimeProfile?.geometries?.find(
+        (geometry) => geometry?.id === existingOperation.geometryId
+      ))
+    : null;
 
   return {
     ...freshOperation,
+    ...(runtimeProfile ? { planProfile: runtimeProfile } : {}),
     id: existingOperation.id || freshOperation.id,
     geometryId: canPreserveGeometry ? existingOperation.geometryId : null,
-    parameters: canPreserveGeometry ? cloneValue(existingOperation.parameters || {}) : {}
+    parameters: canPreserveGeometry ? cloneValue(existingOperation.parameters || {}) : {},
+    ...(geometryDefinition ? { geometryDefinition } : {})
   };
+};
+
+const getOperationIdentitySignature = (operation) => JSON.stringify({
+  id: operation?.id || null,
+  serviceId: operation?.serviceId || null,
+  geometryId: operation?.geometryId || null,
+  parameters: operation?.parameters || {}
+});
+
+const getGroupIdentitySignature = (group) => JSON.stringify(
+  (group?.operations || []).map(getOperationIdentitySignature)
+);
+
+const preserveGroupIdentities = (groups, existingGroups) => {
+  const usedExistingIndexes = new Set();
+  return groups.map((group) => {
+    const groupSignature = getGroupIdentitySignature(group);
+    const existingIndex = existingGroups.findIndex((candidate, index) => (
+      !usedExistingIndexes.has(index)
+      && candidate?.id != null
+      && getGroupIdentitySignature(candidate) === groupSignature
+      && (group.unitIndexes || []).some((unitIndex) => (candidate.unitIndexes || []).includes(unitIndex))
+    ));
+    if (existingIndex < 0) return group;
+
+    usedExistingIndexes.add(existingIndex);
+    return { ...group, id: existingGroups[existingIndex].id };
+  });
 };
 
 export const synchronizeServicePlanWithRow = (existingPlan, row, services = []) => {
@@ -179,15 +314,18 @@ export const synchronizeServicePlanWithRow = (existingPlan, row, services = []) 
     });
   });
 
-  const synchronizedGroups = groupUnitsByOperations(
-    freshPlan.piece.quantity,
-    (unitIndex) => (freshOperationsByUnit.get(unitIndex) || []).map((freshOperation) => {
-      const unitOperations = existingOperationsByUnit.get(unitIndex) || [];
-      const existingOperation = unitOperations.find(
-        (operation) => operation.serviceId === freshOperation.serviceId
-      ) || existingOperationsByService.get(freshOperation.serviceId);
-      return reconcileOperation(freshOperation, existingOperation);
-    })
+  const synchronizedGroups = preserveGroupIdentities(
+    groupUnitsByOperations(
+      freshPlan.piece.quantity,
+      (unitIndex) => (freshOperationsByUnit.get(unitIndex) || []).map((freshOperation) => {
+        const unitOperations = existingOperationsByUnit.get(unitIndex) || [];
+        const existingOperation = unitOperations.find(
+          (operation) => operation.serviceId === freshOperation.serviceId
+        ) || existingOperationsByService.get(freshOperation.serviceId);
+        return reconcileOperation(freshOperation, existingOperation);
+      })
+    ),
+    existingPlan.groups
   );
 
   return {

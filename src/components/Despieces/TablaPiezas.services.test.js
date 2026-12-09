@@ -102,7 +102,18 @@ describe('TablaPiezas service actions', () => {
     expect(screen.queryByTitle('Cobrar Enchape')).not.toBeInTheDocument();
   });
 
-  test('opens the service-plan menu from the detail cell and sends the selected row', () => {
+  test('opens the service plan from the visible action button and sends the selected row', () => {
+    const onOpenServicePlan = jest.fn();
+    renderTable('Divisor curva', { onOpenServicePlan });
+
+    const button = screen.getByRole('button', { name: 'Abrir plano de servicios' });
+    expect(button).toBeVisible();
+    fireEvent.click(button);
+
+    expect(onOpenServicePlan).toHaveBeenCalledWith(expect.objectContaining({ id: 'r1' }), 0);
+  });
+
+  test('keeps the service-plan context menu available from the detail cell', () => {
     const onOpenServicePlan = jest.fn();
     renderTable('Divisor curva', { onOpenServicePlan });
 
@@ -117,17 +128,16 @@ describe('TablaPiezas service actions', () => {
     expect(onOpenServicePlan).toHaveBeenCalledWith(expect.objectContaining({ id: 'r1' }), 0);
   });
 
-  test('enables the service-plan menu for multiple pieces even without a detected service', () => {
+  test('shows the service-plan button for multiple pieces even without a detected service', () => {
     renderTable('Divisor', { cant: '2', onOpenServicePlan: jest.fn() });
 
-    fireEvent.contextMenu(screen.getByDisplayValue('Divisor'), { clientX: 120, clientY: 180 });
-
-    expect(screen.getByRole('menuitem', { name: /abrir plano de servicios/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Abrir plano de servicios' })).toBeVisible();
   });
 
-  test('does not open the service-plan menu for one piece without a detected service', () => {
+  test('hides the service-plan button and menu for one piece without a detected service', () => {
     renderTable('Divisor', { onOpenServicePlan: jest.fn() });
 
+    expect(screen.queryByRole('button', { name: 'Abrir plano de servicios' })).not.toBeInTheDocument();
     fireEvent.contextMenu(screen.getByDisplayValue('Divisor'), { clientX: 120, clientY: 180 });
 
     expect(screen.queryByRole('menuitem', { name: /abrir plano de servicios/i })).not.toBeInTheDocument();

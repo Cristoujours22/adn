@@ -1,7 +1,7 @@
 .drawer {
   position: fixed;
   inset: 0 0 0 auto;
-  z-index: 900;
+  z-index: 1600;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   width: min(520px, 94vw);

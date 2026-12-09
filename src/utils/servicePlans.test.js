@@ -2,6 +2,7 @@ import {
   applyServicePlanToDespieces,
   canOpenServicePlan,
   cloneServicePlan,
+  compactServicePlan,
   createServicePlanSeed,
   mergeIdenticalPlanGroups,
   splitPlanUnits,
@@ -87,6 +88,53 @@ describe('service plan instances', () => {
     expect(split.groups[1].operations[0].parameters).toEqual({});
   });
 
+  test('compacts persisted plans to authored geometry without the full service profile', () => {
+    const plan = createServicePlanSeed(row({ cant: 1, detalle: 'Divisor curva' }), services);
+    const operation = plan.groups[0].operations[0];
+    operation.geometryId = 'rounded-corners';
+    operation.parameters = { radius: 80 };
+
+    const compact = compactServicePlan(plan);
+
+    expect(compact.groups[0].operations[0]).toEqual(expect.objectContaining({
+      serviceId: 'CURVE',
+      geometryId: 'rounded-corners',
+      parameters: { radius: 80 },
+      geometryDefinition: services[0].planProfile.geometries[0]
+    }));
+    expect(compact.groups[0].operations[0].planProfile).toBeUndefined();
+    expect(plan.groups[0].operations[0].planProfile).toEqual(services[0].planProfile);
+  });
+
+  test('rehydrates the current profile while preserving saved authored geometry', () => {
+    const saved = createServicePlanSeed(row({ cant: 1, detalle: 'Divisor curva' }), services);
+    saved.groups[0].operations[0].geometryId = 'rounded-corners';
+    saved.groups[0].operations[0].parameters = { radius: 80 };
+    const compact = compactServicePlan(saved);
+    const changedServices = [{
+      ...services[0],
+      planProfile: {
+        ...services[0].planProfile,
+        geometries: [{
+          ...services[0].planProfile.geometries[0],
+          label: 'Esquinas modificadas',
+          primitive: 'chamfer'
+        }]
+      }
+    }];
+
+    const runtime = synchronizeServicePlanWithRow(compact, row({ cant: 1, detalle: 'Divisor curva' }), changedServices);
+    const operation = runtime.groups[0].operations[0];
+
+    expect(operation).toMatchObject({
+      serviceId: 'CURVE',
+      geometryId: 'rounded-corners',
+      parameters: { radius: 80 },
+      geometryDefinition: services[0].planProfile.geometries[0]
+    });
+    expect(operation.planProfile.geometries).toEqual([services[0].planProfile.geometries[0]]);
+  });
+
   test('synchronizes piece dimensions and quantity while preserving configured geometry', () => {
     const existing = createServicePlanSeed(row({ cant: '2', detalle: 'Divisor curva' }), services);
     existing.groups[0].operations[0].geometryId = 'rounded-corners';
@@ -105,6 +153,17 @@ describe('service plan instances', () => {
       geometryId: 'rounded-corners',
       parameters: { radius: 80 }
     });
+  });
+
+  test('preserves saved group and operation identity during public reconciliation', () => {
+    const existing = createServicePlanSeed(row({ cant: '2', detalle: 'Divisor curva' }), services);
+    existing.groups[0].id = 'saved-group';
+    existing.groups[0].operations[0].id = 'saved-operation';
+
+    const synchronized = synchronizeServicePlanWithRow(existing, row({ cant: '2', detalle: 'Divisor curva' }), services);
+
+    expect(synchronized.groups[0].id).toBe('saved-group');
+    expect(synchronized.groups[0].operations[0].id).toBe('saved-operation');
   });
 
   test('keeps explicit service ownership when synchronizing a saved plan', () => {
