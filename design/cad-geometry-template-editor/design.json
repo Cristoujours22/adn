@@ -1,0 +1,28 @@
+{
+  "title": "Editor de plantillas CAD para Nomenclaturas",
+  "brief": "Tres direcciones responsive para crear plantillas CAD privadas, asociarlas desde Nomenclaturas y revisar todos los servicios sobre el contorno real de una pieza L.",
+  "feature": "odd/tasks/cad-geometry-template-editor.md",
+  "artboards": [
+    {
+      "file": "01-rail-workbench.html",
+      "title": "Taller CAD con biblioteca lateral",
+      "tradeoff": "Muy eficiente para usuarios expertos y comparación rápida de CURVA 1–4; concentra muchos controles en el primer viewport.",
+      "width": 1440,
+      "height": 1000
+    },
+    {
+      "file": "02-guided-stepper.html",
+      "title": "Flujo guiado de creación y asociación",
+      "tradeoff": "Reduce la carga cognitiva y hace visible la validación; requiere avanzar por pasos para revisar todo el contexto.",
+      "width": 1440,
+      "height": 1020
+    },
+    {
+      "file": "03-operations-board.html",
+      "title": "Plano primero con capas de operaciones",
+      "tradeoff": "Prioriza la lectura del resultado simultáneo y la instantánea del plano; la creación de plantillas ocurre en un panel secundario.",
+      "width": 1440,
+      "height": 1000
+    }
+  ]
+}
