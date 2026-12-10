@@ -26,8 +26,8 @@ S10. User-authored template data must be compact and validated before Firestore 
 
 ## Tasks
 
-- T1 — S1-S9 — parent/design — done — Designed three responsive alternatives; user selected the guided stepper direction after preview. Commit: pending.
-- T2 — S4-S5,S8,S10 — parent — pending — Add versioned template schema, validation, private Firestore persistence, compatibility, and rules/tests. Commit: pending.
+- T1 — S1-S9 — parent/design — done — Designed three responsive alternatives; user selected the guided stepper direction after preview. Commit: `66165c6`.
+- T2 — S4-S5,S8,S10 — parent — in_progress — Add versioned template schema, validation, private Firestore persistence, compatibility, and rules/tests. Commit: pending.
 - T3 — S1-S2,S4,S9 — parent — pending — Add template library and service association controls to Nomenclatures. Commit: pending.
 - T4 — S3,S7,S9 — parent — pending — Implement the CAD contour/template editor for L contours, circle, rounded corners, chamfer, preview, and duplication. Commit: pending.
 - T5 — S6-S8 — parent — pending — Render multiple operations and edge-treatment selections simultaneously and export the combined SVG. Commit: pending.
@@ -42,3 +42,5 @@ L4. Architecture evidence: current catalog form cannot author `planProfile`; Can
 L5. Forecast exceeds one review slice. Local work will be committed as coherent work units; publishing shape remains a later user decision.
 L6. Design directions created under `design/cad-geometry-template-editor/`: `01-rail-workbench.html`, `02-guided-stepper.html`, and `03-operations-board.html`. Direction 02 is recommended for its lower cognitive load; the others remain alternatives. The Gentle Design canvas could not open this external worktree from the session root, so a repository-local preview is used instead.
 L7. User selected `02-guided-stepper.html` as the implementation basis. The other artboards remain design alternatives.
+L8. T1 completed in commit `66165c6`. T2 started with test-first schema and persistence work.
+L9. T2 foundation RED: both focused suites failed because the modules did not exist. GREEN: 2/2 suites and 16/16 tests passed. Independent verification passed S4 and candidate-owned S10, but S5 remains unproven because no versioned production Firestore rules exist; S8 historical plan integration remains pending. The new persistence adapter is not yet wired into production UI.
