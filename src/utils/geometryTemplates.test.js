@@ -63,12 +63,31 @@ test('accepts the supported service primitives with their specific millimetre pa
   });
 });
 
+test('normalizes a legacy chamfer radius to canonical size without mutating the caller', () => {
+  const input = {
+    id: 'chamfer-legacy',
+    schemaVersion: 1,
+    templateVersion: 1,
+    name: 'Legacy chamfer',
+    kind: 'service-geometry',
+    ownerId: 'user-1',
+    payload: { primitive: 'chamfer', parameters: { radiusMm: 25 } }
+  };
+  const snapshot = JSON.stringify(input);
+
+  const validated = validateGeometryTemplate(input);
+
+  expect(validated.payload.parameters).toEqual({ sizeMm: 25 });
+  expect(JSON.stringify(input)).toBe(snapshot);
+});
+
 test.each([
   ['circle without a radius or diameter', 'circle', {}],
   ['circle with conflicting radius and diameter', 'circle', { radiusMm: 25, diameterMm: 50 }],
   ['circle with an unknown parameter', 'circle', { circumferenceMm: 25 }],
   ['rounded-corners with an unknown parameter', 'rounded-corners', { diameterMm: 25 }],
-  ['chamfer with an unknown parameter', 'chamfer', { radiusMm: 25 }],
+  ['chamfer with conflicting legacy and canonical parameters', 'chamfer', { radiusMm: 25, sizeMm: 25 }],
+  ['chamfer with an unknown parameter', 'chamfer', { diameterMm: 25 }],
   ['rounded-corners without its radius', 'rounded-corners', {}],
   ['chamfer without its size', 'chamfer', {}],
   ['service parameter with zero value', 'circle', { radiusMm: 0 }],

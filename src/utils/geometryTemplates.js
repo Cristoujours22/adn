@@ -135,7 +135,7 @@ const validateServiceGeometryParameters = (primitive, parameters) => {
   const keys = Object.keys(parameters);
   const allowedKeys = primitive === 'circle'
     ? new Set(['radiusMm', 'diameterMm'])
-    : new Set([primitive === 'chamfer' ? 'sizeMm' : 'radiusMm']);
+    : new Set(primitive === 'chamfer' ? ['sizeMm', 'radiusMm'] : ['radiusMm']);
   if (keys.length !== 1 || keys.some((key) => !allowedKeys.has(key))) {
     throw validationError(`service-geometry ${primitive} requires exactly its supported millimetre parameter.`);
   }
@@ -144,6 +144,7 @@ const validateServiceGeometryParameters = (primitive, parameters) => {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || value > MAX_PHYSICAL_PARAMETER_MM) {
     throw validationError(`service-geometry parameter "${key}" must be a finite positive millimetre value.`);
   }
+  return primitive === 'chamfer' && key === 'radiusMm' ? { sizeMm: value } : parameters;
 };
 
 const assertDensePlainObject = (values, index, label) => {
@@ -198,7 +199,8 @@ const validateServiceGeometryPayload = (payload) => {
   if (!SERVICE_GEOMETRY_PRIMITIVES.includes(payload.primitive)) {
     throw validationError('service-geometry primitive is not supported.');
   }
-  validateServiceGeometryParameters(payload.primitive, payload.parameters);
+  const parameters = validateServiceGeometryParameters(payload.primitive, payload.parameters);
+  return { ...payload, parameters };
 };
 
 const containsForbiddenEdgeState = (value, ancestors = new Set()) => {
@@ -274,7 +276,7 @@ export const validateGeometryTemplate = (template, options = {}) => {
   const canonicalOwnerId = ownerId ?? expectedOwnerId;
 
   if (cloned.kind === 'piece-contour') validatePieceContourPayload(cloned.payload);
-  if (cloned.kind === 'service-geometry') validateServiceGeometryPayload(cloned.payload);
+  if (cloned.kind === 'service-geometry') cloned.payload = validateServiceGeometryPayload(cloned.payload);
   if (cloned.kind === 'edge-treatment') validateEdgeTreatmentPayload(cloned.payload);
 
   const canonical = {

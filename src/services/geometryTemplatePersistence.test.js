@@ -80,7 +80,6 @@ test('updates an existing record only with the immediately following version', a
 
 test.each([
   ['a skipped update', { storedVersion: 1, submittedVersion: 3 }],
-  ['a stale update', { storedVersion: 2, submittedVersion: 2 }],
   ['a non-initial create', { storedVersion: null, submittedVersion: 2 }]
 ])('rejects %s with a stable conflict and performs zero writes', async (_label, versions) => {
   const { api } = makeFirestore();
@@ -93,6 +92,34 @@ test.each([
   await expect(saveGeometryTemplate('user-1', circleTemplate({ templateVersion: versions.submittedVersion }), {
     firestore: api
   })).rejects.toMatchObject({ code: 'geometry-template-conflict' });
+
+  expect(setDoc).not.toHaveBeenCalled();
+});
+
+test('accepts a retry of an already committed version without another write', async () => {
+  const { api } = makeFirestore();
+  getDoc.mockResolvedValue({
+    exists: () => true,
+    id: 'circle-1',
+    data: () => ({ ...circleTemplate(), ownerId: 'user-1' })
+  });
+
+  await expect(saveGeometryTemplate('user-1', circleTemplate(), { firestore: api }))
+    .resolves.toEqual(expect.objectContaining({ id: 'circle-1', templateVersion: 1, ownerId: 'user-1' }));
+
+  expect(setDoc).not.toHaveBeenCalled();
+});
+
+test('rejects a divergent retry at the stored version with zero writes', async () => {
+  const { api } = makeFirestore();
+  getDoc.mockResolvedValue({
+    exists: () => true,
+    id: 'circle-1',
+    data: () => ({ ...circleTemplate({ name: 'Different' }), ownerId: 'user-1' })
+  });
+
+  await expect(saveGeometryTemplate('user-1', circleTemplate(), { firestore: api }))
+    .rejects.toMatchObject({ code: 'geometry-template-conflict' });
 
   expect(setDoc).not.toHaveBeenCalled();
 });
@@ -130,6 +157,27 @@ test('lists and gets only validated plain JSON records under the authenticated o
   await expect(getGeometryTemplate('user-1', 'circle-1', { firestore: api })).resolves.toEqual(record);
   expect(collection).toHaveBeenCalledWith(db, 'userGeometryTemplates', 'user-1', 'templates');
   expect(doc).toHaveBeenCalledWith(db, 'userGeometryTemplates', 'user-1', 'templates', 'circle-1');
+});
+
+test('lists legacy chamfer records normalized to the canonical size parameter', async () => {
+  const { api } = makeFirestore();
+  const legacyRecord = {
+    id: 'chamfer-1',
+    schemaVersion: 1,
+    templateVersion: 1,
+    name: 'Legacy chamfer',
+    kind: 'service-geometry',
+    payload: { primitive: 'chamfer', parameters: { radiusMm: 12 } },
+    ownerId: 'user-1'
+  };
+  getDocs.mockResolvedValue({
+    docs: [{ id: 'chamfer-1', data: () => legacyRecord }]
+  });
+
+  await expect(listGeometryTemplates('user-1', { firestore: api })).resolves.toEqual([{
+    ...legacyRecord,
+    payload: { primitive: 'chamfer', parameters: { sizeMm: 12 } }
+  }]);
 });
 
 test('get returns null for a missing template without writing', async () => {
@@ -213,7 +261,11 @@ test('duplicates a stored template with a new id and deep-copied payload', async
 test('returns an existing stable-target duplicate without a second write when content matches', async () => {
   const { api } = makeFirestore();
   const source = { ...circleTemplate(), ownerId: 'user-1' };
-  const existingDuplicate = { ...source, id: 'circle-2' };
+  const existingDuplicate = {
+    ...source,
+    id: 'circle-2',
+    payload: { parameters: { radiusMm: 25 }, primitive: 'circle' }
+  };
   getDoc.mockImplementation(async (reference) => {
     if (reference.path.endsWith('/circle-1')) return { exists: () => true, data: () => source };
     return { exists: () => true, data: () => existingDuplicate };

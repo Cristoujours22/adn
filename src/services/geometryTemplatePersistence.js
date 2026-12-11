@@ -92,7 +92,15 @@ const conflictError = (message) => {
   return error;
 };
 
-const sameCanonicalTemplate = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+const canonicalJsonStringify = (value) => {
+  if (Array.isArray(value)) return `[${value.map(canonicalJsonStringify).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalJsonStringify(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+};
+
+const sameCanonicalTemplate = (left, right) => canonicalJsonStringify(left) === canonicalJsonStringify(right);
 
 export const saveGeometryTemplate = async (authenticatedUid, template, options = {}) => {
   const uid = assertAuthenticatedUid(authenticatedUid);
@@ -108,6 +116,10 @@ export const saveGeometryTemplate = async (authenticatedUid, template, options =
       }
     } else {
       const stored = validateGeometryTemplate(recordWithDocumentId(snapshot, record.id), { ownerId: uid });
+      if (record.templateVersion === stored.templateVersion) {
+        if (sameCanonicalTemplate(record, stored)) return;
+        throw conflictError('Geometry template version already contains different content.');
+      }
       if (record.templateVersion !== stored.templateVersion + 1) {
         throw conflictError('Geometry template version must advance exactly one step.');
       }
