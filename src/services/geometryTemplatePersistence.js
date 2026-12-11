@@ -4,6 +4,7 @@ import {
   doc as firestoreDoc,
   getDoc as firestoreGetDoc,
   getDocs as firestoreGetDocs,
+  runTransaction as firestoreRunTransaction,
   setDoc as firestoreSetDoc
 } from 'firebase/firestore';
 import { db as defaultDb } from '../credenciales';
@@ -11,11 +12,13 @@ import {
   assertGeometryTemplateId,
   createGeometryTemplateId,
   duplicateGeometryTemplate,
+  INITIAL_TEMPLATE_VERSION,
   validateGeometryTemplate
 } from '../utils/geometryTemplates';
 
 export const GEOMETRY_TEMPLATES_COLLECTION = 'userGeometryTemplates';
 export const GEOMETRY_TEMPLATES_SUBCOLLECTION = 'templates';
+export const GEOMETRY_TEMPLATE_CONFLICT_CODE = 'geometry-template-conflict';
 
 const defaultFirestore = Object.freeze({
   db: defaultDb,
@@ -23,6 +26,7 @@ const defaultFirestore = Object.freeze({
   doc: firestoreDoc,
   getDocs: firestoreGetDocs,
   getDoc: firestoreGetDoc,
+  runTransaction: firestoreRunTransaction,
   setDoc: firestoreSetDoc,
   deleteDoc: firestoreDeleteDoc
 });
@@ -45,6 +49,7 @@ const resolveFirestore = (options = {}) => {
     doc: injected.doc || defaultFirestore.doc,
     getDocs: injected.getDocs || defaultFirestore.getDocs,
     getDoc: injected.getDoc || defaultFirestore.getDoc,
+    runTransaction: injected.runTransaction || defaultFirestore.runTransaction,
     setDoc: injected.setDoc || defaultFirestore.setDoc,
     deleteDoc: injected.deleteDoc || defaultFirestore.deleteDoc
   };
@@ -81,11 +86,34 @@ const recordWithDocumentId = (snapshot, expectedId) => {
   return data.id === undefined && documentId !== undefined ? { ...data, id: documentId } : data;
 };
 
+const conflictError = (message) => {
+  const error = new Error(message);
+  error.code = GEOMETRY_TEMPLATE_CONFLICT_CODE;
+  return error;
+};
+
+const sameCanonicalTemplate = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+
 export const saveGeometryTemplate = async (authenticatedUid, template, options = {}) => {
   const uid = assertAuthenticatedUid(authenticatedUid);
   const record = validateGeometryTemplate(template, { ownerId: uid });
   const firestore = resolveFirestore(options);
-  await firestore.setDoc(templateDocument(firestore, uid, record.id), record);
+  const reference = templateDocument(firestore, uid, record.id);
+
+  await firestore.runTransaction(firestore.db, async (transaction) => {
+    const snapshot = await transaction.get(reference);
+    if (!snapshot.exists()) {
+      if (record.templateVersion !== INITIAL_TEMPLATE_VERSION) {
+        throw conflictError('A new geometry template must start at templateVersion 1.');
+      }
+    } else {
+      const stored = validateGeometryTemplate(recordWithDocumentId(snapshot, record.id), { ownerId: uid });
+      if (record.templateVersion !== stored.templateVersion + 1) {
+        throw conflictError('Geometry template version must advance exactly one step.');
+      }
+    }
+    transaction.set(reference, record);
+  });
   return record;
 };
 
@@ -93,9 +121,24 @@ export const listGeometryTemplates = async (authenticatedUid, options = {}) => {
   const uid = assertAuthenticatedUid(authenticatedUid);
   const firestore = resolveFirestore(options);
   const snapshot = await firestore.getDocs(templateCollection(firestore, uid));
-  return snapshot.docs.map((item) => (
-    validateGeometryTemplate(recordWithDocumentId(item), { ownerId: uid })
-  ));
+  const templates = [];
+  const invalidRecords = [];
+
+  snapshot.docs.forEach((item) => {
+    try {
+      templates.push(validateGeometryTemplate(recordWithDocumentId(item), { ownerId: uid }));
+    } catch (error) {
+      const invalidRecord = { id: item?.id, error };
+      invalidRecords.push(invalidRecord);
+      if (typeof options.onInvalidRecord === 'function') options.onInvalidRecord(invalidRecord);
+    }
+  });
+
+  Object.defineProperty(templates, 'invalidRecords', {
+    value: invalidRecords,
+    enumerable: false
+  });
+  return templates;
 };
 
 export const getGeometryTemplate = async (authenticatedUid, templateId, options = {}) => {
@@ -115,9 +158,15 @@ export const deleteGeometryTemplate = async (authenticatedUid, templateId, optio
   return templateId;
 };
 
+/**
+ * Duplicates a stored template. A caller-stable targetTemplateId makes retries idempotent;
+ * idFactory remains a convenience for one-shot UI actions where retry identity is not needed.
+ */
 export const duplicateStoredGeometryTemplate = async (authenticatedUid, sourceTemplateId, options = {}) => {
   const uid = assertAuthenticatedUid(authenticatedUid);
   assertGeometryTemplateId(sourceTemplateId);
+  const hasStableTarget = options.targetTemplateId !== undefined;
+  if (hasStableTarget) assertGeometryTemplateId(options.targetTemplateId, 'Target template id');
   const source = await getGeometryTemplate(uid, sourceTemplateId, options);
   if (!source) {
     const error = new Error(`Geometry template "${sourceTemplateId}" was not found.`);
@@ -125,15 +174,32 @@ export const duplicateStoredGeometryTemplate = async (authenticatedUid, sourceTe
     throw error;
   }
   const idFactory = options.idFactory || (() => createGeometryTemplateId());
-  const duplicate = duplicateGeometryTemplate(source, undefined, {
+  const duplicate = duplicateGeometryTemplate(source, hasStableTarget ? options.targetTemplateId : undefined, {
     ownerId: uid,
     idFactory
   });
-  return saveGeometryTemplate(uid, duplicate, options);
+
+  if (hasStableTarget) {
+    const existing = await getGeometryTemplate(uid, options.targetTemplateId, options);
+    if (existing) {
+      if (sameCanonicalTemplate(existing, duplicate)) return existing;
+      throw conflictError('The target geometry template contains different content.');
+    }
+  }
+
+  try {
+    return await saveGeometryTemplate(uid, duplicate, options);
+  } catch (error) {
+    if (hasStableTarget && error.code === GEOMETRY_TEMPLATE_CONFLICT_CODE) {
+      const existing = await getGeometryTemplate(uid, options.targetTemplateId, options);
+      if (existing && sameCanonicalTemplate(existing, duplicate)) return existing;
+    }
+    throw error;
+  }
 };
 
 export const createGeometryTemplatePersistence = (firestore) => ({
-  list: (uid) => listGeometryTemplates(uid, { firestore }),
+  list: (uid, options = {}) => listGeometryTemplates(uid, { ...options, firestore }),
   get: (uid, templateId) => getGeometryTemplate(uid, templateId, { firestore }),
   save: (uid, template) => saveGeometryTemplate(uid, template, { firestore }),
   delete: (uid, templateId) => deleteGeometryTemplate(uid, templateId, { firestore }),

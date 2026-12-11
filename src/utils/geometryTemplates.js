@@ -128,6 +128,31 @@ const validateNumericParameters = (parameters, label) => {
   });
 };
 
+const validateServiceGeometryParameters = (primitive, parameters) => {
+  if (!isPlainObject(parameters)) {
+    throw validationError('service-geometry parameters must be a plain JSON object.');
+  }
+  const keys = Object.keys(parameters);
+  const allowedKeys = primitive === 'circle'
+    ? new Set(['radiusMm', 'diameterMm'])
+    : new Set([primitive === 'chamfer' ? 'sizeMm' : 'radiusMm']);
+  if (keys.length !== 1 || keys.some((key) => !allowedKeys.has(key))) {
+    throw validationError(`service-geometry ${primitive} requires exactly its supported millimetre parameter.`);
+  }
+  const key = keys[0];
+  const value = parameters[key];
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || value > MAX_PHYSICAL_PARAMETER_MM) {
+    throw validationError(`service-geometry parameter "${key}" must be a finite positive millimetre value.`);
+  }
+};
+
+const assertDensePlainObject = (values, index, label) => {
+  if (!Object.prototype.hasOwnProperty.call(values, index) || !isPlainObject(values[index])) {
+    throw validationError(`${label} ${index} must be a plain JSON object.`);
+  }
+  return values[index];
+};
+
 const validatePieceContourPayload = (payload) => {
   if (!isPlainObject(payload)) throw validationError('piece-contour payload must be a plain JSON object.');
   assertObjectKeys(payload, new Set(['closed', 'points', 'segments']), 'piece-contour payload');
@@ -140,19 +165,19 @@ const validatePieceContourPayload = (payload) => {
   }
 
   const pointIds = new Set();
-  payload.points.forEach((point, index) => {
-    if (!isPlainObject(point)) throw validationError(`piece-contour point ${index} must be a plain JSON object.`);
+  for (let index = 0; index < payload.points.length; index += 1) {
+    const point = assertDensePlainObject(payload.points, index, 'piece-contour point');
     assertObjectKeys(point, new Set(['id', 'xRatio', 'yRatio']), `piece-contour point ${index}`);
     assertGeometryTemplateId(point.id, `piece-contour point ${index} id`);
     if (pointIds.has(point.id)) throw validationError('piece-contour point ids must be unique.');
     pointIds.add(point.id);
     assertFiniteRatio(point.xRatio, `piece-contour point ${index} xRatio`);
     assertFiniteRatio(point.yRatio, `piece-contour point ${index} yRatio`);
-  });
+  }
 
   const segmentIds = new Set();
-  payload.segments.forEach((segment, index) => {
-    if (!isPlainObject(segment)) throw validationError(`piece-contour segment ${index} must be a plain JSON object.`);
+  for (let index = 0; index < payload.segments.length; index += 1) {
+    const segment = assertDensePlainObject(payload.segments, index, 'piece-contour segment');
     assertObjectKeys(segment, new Set(['id', 'startPointId', 'endPointId', 'kind', 'parameters']), `piece-contour segment ${index}`);
     assertGeometryTemplateId(segment.id, `piece-contour segment ${index} id`);
     if (segmentIds.has(segment.id)) throw validationError('piece-contour segment ids must be unique.');
@@ -164,7 +189,7 @@ const validatePieceContourPayload = (payload) => {
     }
     if (segment.kind !== undefined) assertNonEmptyString(segment.kind, `piece-contour segment ${index} kind`, 32);
     if (segment.parameters !== undefined) validateNumericParameters(segment.parameters, `piece-contour segment ${index}`);
-  });
+  }
 };
 
 const validateServiceGeometryPayload = (payload) => {
@@ -173,7 +198,7 @@ const validateServiceGeometryPayload = (payload) => {
   if (!SERVICE_GEOMETRY_PRIMITIVES.includes(payload.primitive)) {
     throw validationError('service-geometry primitive is not supported.');
   }
-  validateNumericParameters(payload.parameters, 'service-geometry');
+  validateServiceGeometryParameters(payload.primitive, payload.parameters);
 };
 
 const containsForbiddenEdgeState = (value, ancestors = new Set()) => {

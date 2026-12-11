@@ -43,8 +43,14 @@ test('validates a normalized closed contour without mutating the caller', () => 
   expect(JSON.stringify(input)).toBe(snapshot);
 });
 
-test('accepts the supported service primitives with millimetre parameters', () => {
-  ['circle', 'rounded-corners', 'chamfer'].forEach((primitive) => {
+test('accepts the supported service primitives with their specific millimetre parameters', () => {
+  const parametersByPrimitive = {
+    circle: { diameterMm: 50 },
+    'rounded-corners': { radiusMm: 25 },
+    chamfer: { sizeMm: 25 }
+  };
+
+  Object.entries(parametersByPrimitive).forEach(([primitive, parameters]) => {
     expect(validateGeometryTemplate({
       id: `${primitive}-1`,
       schemaVersion: 1,
@@ -52,9 +58,32 @@ test('accepts the supported service primitives with millimetre parameters', () =
       name: primitive,
       kind: 'service-geometry',
       ownerId: 'user-1',
-      payload: { primitive, parameters: { radiusMm: 25 } }
+      payload: { primitive, parameters }
     })).toEqual(expect.objectContaining({ kind: 'service-geometry' }));
   });
+});
+
+test.each([
+  ['circle without a radius or diameter', 'circle', {}],
+  ['circle with conflicting radius and diameter', 'circle', { radiusMm: 25, diameterMm: 50 }],
+  ['circle with an unknown parameter', 'circle', { circumferenceMm: 25 }],
+  ['rounded-corners with an unknown parameter', 'rounded-corners', { diameterMm: 25 }],
+  ['chamfer with an unknown parameter', 'chamfer', { radiusMm: 25 }],
+  ['rounded-corners without its radius', 'rounded-corners', {}],
+  ['chamfer without its size', 'chamfer', {}],
+  ['service parameter with zero value', 'circle', { radiusMm: 0 }],
+  ['service parameter with negative value', 'chamfer', { sizeMm: -1 }],
+  ['service parameter with non-finite value', 'rounded-corners', { radiusMm: Infinity }]
+])('rejects %s', (_label, primitive, parameters) => {
+  expect(() => validateGeometryTemplate({
+    id: `invalid-${primitive}`,
+    schemaVersion: 1,
+    templateVersion: 1,
+    name: 'Invalid service geometry',
+    kind: 'service-geometry',
+    ownerId: 'user-1',
+    payload: { primitive, parameters }
+  })).toThrow();
 });
 
 test('accepts reusable edge templates without operation targets and preserves later template versions', () => {
@@ -88,6 +117,16 @@ test.each([
   })]
 ])('rejects %s', (_label, makeTemplate) => {
   expect(() => validateGeometryTemplate(makeTemplate())).toThrow();
+});
+
+test('rejects sparse contour point and segment arrays deterministically', () => {
+  const sparsePoints = validPieceContour();
+  delete sparsePoints.payload.points[2];
+  expect(() => validateGeometryTemplate(sparsePoints)).toThrow(/point 2/i);
+
+  const sparseSegments = validPieceContour();
+  delete sparseSegments.payload.segments[2];
+  expect(() => validateGeometryTemplate(sparseSegments)).toThrow(/segment 2/i);
 });
 
 test('rejects unsafe JSON size before persistence can use the template', () => {
