@@ -224,6 +224,8 @@ try {
       template(owner.uid, id, 2, { name: 'Cross-user mutation' })
     );
     assertStatus(crossUserWrite, 403, 'cross-user write');
+    const crossUserDelete = await firestoreDelete(other.token, ...path);
+    assertStatus(crossUserDelete, 403, 'cross-user delete');
 
     const ownerRead = await firestoreGet(owner.token, ...path);
     assertStatus(ownerRead, 200, 'owner read after cross-user attempts');
