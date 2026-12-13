@@ -27,7 +27,7 @@ S10. User-authored template data must be compact and validated before Firestore 
 ## Tasks
 
 - T1 — S1-S9 — parent/design — done — Designed three responsive alternatives; user selected the guided stepper direction after preview. Commit: `66165c6`.
-- T2 — S4-S5,S8,S10 — parent — done — Added versioned schema, validation, transactional private persistence, compatibility normalization, production rules, and emulator security tests. Commits: `4810823`, `87fb59b`, `cfa83df`, `678a9dd`, final coverage commit pending.
+- T2 — S4-S5,S8,S10 — parent — done — Added versioned schema, validation, transactional private persistence, compatibility normalization, production rules, and emulator security tests. Commits: `4810823`, `87fb59b`, `cfa83df`, `678a9dd`, `e509585`.
 - T3 — S1-S2,S4,S9 — parent — in_progress — Add template library and service association controls to Nomenclatures. Commit: pending.
 - T4 — S3,S7,S9 — parent — pending — Implement the CAD contour/template editor for L contours, circle, rounded corners, chamfer, preview, and duplication. Commit: pending.
 - T5 — S6-S8 — parent — pending — Render multiple operations and edge-treatment selections simultaneously and export the combined SVG. Commit: pending.
@@ -53,3 +53,4 @@ L15. Firestore rules committed as `cfa83df` and approved/acknowledged under line
 L16. Compatibility/idempotency follow-up normalizes legacy chamfer `radiusMm` to canonical `sizeMm`, compares canonical objects independently of insertion order, and treats identical same-version save retries as successful no-write operations. RED: 38/42 tests; GREEN: parent and independent checks passed 2/2 suites and 42/42 tests. S4 and candidate-owned S10 pass; historical saved-plan integration remains for T5/T6.
 L17. Compatibility/idempotency committed as `678a9dd` and approved/acknowledged under lineage `review-42cbea994fc67d0a`. Review forecast: transport `pi_host_relay`, `model_runs: 3`, lenses `review-risk`, `review-resilience`, `review-reliability`; no findings were returned. The rules-review advisory about missing external cross-user delete coverage is being closed with an emulator assertion.
 L18. After the workstation restart, cross-user delete denial was added and the complete Auth/Firestore Emulator suite passed 6/6 scenarios again with Java 21 temporary. T2 is complete; historical saved-plan rendering remains explicitly assigned to T5/T6. T3 started.
+L19. Final rules coverage committed as `e509585`; native assess returned medium/under-budget with `reviewDue: false`.

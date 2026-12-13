@@ -28,6 +28,7 @@ import {
 } from './utils/moduleDetection';
 import ModuleDetectionSettingsModal from './components/Despieces/ModuleDetectionSettingsModal';
 import ServiceDictionaryImport from './components/Despieces/ServiceDictionaryImport';
+import ServiceNomenclaturesModal from './components/Despieces/ServiceNomenclaturesModal';
 import SuperGroupDialog from './components/Despieces/SuperGroupDialog';
 import ServicePlanEditor from './components/Despieces/ServicePlanEditor';
 import {
@@ -46,6 +47,17 @@ import {
   createServicePlanSeed,
   synchronizeServicePlanWithRow
 } from './utils/servicePlans';
+import {
+  createGeometryTemplateId,
+  duplicateGeometryTemplate,
+  INITIAL_TEMPLATE_VERSION,
+  TEMPLATE_SCHEMA_VERSION
+} from './utils/geometryTemplates';
+import {
+  deleteGeometryTemplate,
+  listGeometryTemplates,
+  saveGeometryTemplate
+} from './services/geometryTemplatePersistence';
 
 export const shouldApplyHydratedServiceCatalog = (loadVersion, currentVersion) => (
   loadVersion === currentVersion
@@ -69,11 +81,19 @@ export const validatePersistenceIdentity = (projectName, clientName) => {
   }
 };
 
-export const updateServiceDefinition = (service, changes) => ({
-  ...(service || {}),
-  ...changes,
-  serviceId: service?.serviceId || deterministicServiceId(changes.nomenclatura)
-});
+export const updateServiceDefinition = (service, changes) => {
+  const nextService = {
+    ...(service || {}),
+    ...changes,
+    serviceId: service?.serviceId || deterministicServiceId(changes.nomenclatura)
+  };
+
+  if (Object.prototype.hasOwnProperty.call(changes, 'geometryTemplateId') && !changes.geometryTemplateId) {
+    delete nextService.geometryTemplateId;
+  }
+
+  return nextService;
+};
 
 export const coordinateSnapshotPersistence = async (snapshot, persist, { onCommit, history, defaults } = {}) => {
   const result = await persist(snapshot, { history, defaults, onPrimaryCommit: ({ documentId }) => onCommit?.(snapshot, documentId) }) || { retry: null };
@@ -211,7 +231,14 @@ export const getServiceCollisionMessage = (collisions) => collisions
 
 export const buildServiceCollection = (services, nextService, editingService = null) => (
   editingService
-    ? services.map((service) => service.nomenclatura === editingService ? { ...service, ...nextService } : service)
+    ? services.map((service) => {
+      if (service.nomenclatura !== editingService) return service;
+      const mergedService = { ...service, ...nextService };
+      if (!Object.prototype.hasOwnProperty.call(nextService, 'geometryTemplateId')) {
+        delete mergedService.geometryTemplateId;
+      }
+      return mergedService;
+    })
     : [...services, nextService]
 );
 
@@ -239,8 +266,17 @@ const ModeloDespiece = () => {
   const [newServiceAliases, setNewServiceAliases] = useState('');
   const [newServiceTipoCobro, setNewServiceTipoCobro] = useState('unidad');
   const [editingService, setEditingService] = useState(null);
+  const [newServiceGeometryTemplateId, setNewServiceGeometryTemplateId] = useState('');
   const [showNomenclaturesModal, setShowNomenclaturesModal] = useState(false);
   const [showServiceDictionaryImport, setShowServiceDictionaryImport] = useState(false);
+  const [geometryTemplates, setGeometryTemplates] = useState([]);
+  const [geometryTemplatesLoading, setGeometryTemplatesLoading] = useState(false);
+  const [geometryTemplatesError, setGeometryTemplatesError] = useState('');
+  const [geometryTemplatesWarning, setGeometryTemplatesWarning] = useState('');
+  const [geometryTemplateActionError, setGeometryTemplateActionError] = useState('');
+  const [geometryTemplateSaving, setGeometryTemplateSaving] = useState(false);
+  const geometryTemplatesLoadVersionRef = useRef(0);
+  const geometryTemplateDuplicateTargetsRef = useRef(new Map());
   const [showModuleDetectionSettings, setShowModuleDetectionSettings] = useState(false);
   const [moduleDetectionConfig, setModuleDetectionConfig] = useState(() => normalizeModuleDetectionConfig(DEFAULT_MODULE_DETECTION_CONFIG));
   const [totalPieces, setTotalPieces] = useState(0);
@@ -279,6 +315,47 @@ const ModeloDespiece = () => {
     };
     fetchUserCargo();
   }, [currentUser]);
+
+  useEffect(() => {
+    const uid = currentUser?.uid;
+    const loadVersion = geometryTemplatesLoadVersionRef.current + 1;
+    geometryTemplatesLoadVersionRef.current = loadVersion;
+    let cancelled = false;
+
+    if (!uid) {
+      setGeometryTemplates([]);
+      setGeometryTemplatesLoading(false);
+      setGeometryTemplatesError('');
+      setGeometryTemplatesWarning('');
+      setGeometryTemplateActionError('');
+      return () => { cancelled = true; };
+    }
+
+    setGeometryTemplates([]);
+    setGeometryTemplatesLoading(true);
+    setGeometryTemplatesError('');
+    setGeometryTemplatesWarning('');
+
+    listGeometryTemplates(uid)
+      .then((templates) => {
+        if (cancelled || geometryTemplatesLoadVersionRef.current !== loadVersion) return;
+        setGeometryTemplates(Array.isArray(templates) ? templates : []);
+        const invalidCount = Array.isArray(templates?.invalidRecords) ? templates.invalidRecords.length : 0;
+        setGeometryTemplatesWarning(
+          invalidCount > 0
+            ? `${invalidCount} registro${invalidCount === 1 ? '' : 's'} inválido${invalidCount === 1 ? '' : 's'} omitido${invalidCount === 1 ? '' : 's'}; las plantillas válidas siguen disponibles.`
+            : ''
+        );
+        setGeometryTemplatesLoading(false);
+      })
+      .catch((error) => {
+        if (cancelled || geometryTemplatesLoadVersionRef.current !== loadVersion) return;
+        setGeometryTemplatesError(error.message || 'No se pudo cargar la biblioteca de plantillas.');
+        setGeometryTemplatesLoading(false);
+      });
+
+    return () => { cancelled = true; };
+  }, [currentUser?.uid]);
 
   // Función para cargar servicios del usuario desde Firestore
   const loadUserServices = useCallback(async () => {
@@ -631,7 +708,10 @@ const ModeloDespiece = () => {
   }, [activeDespieceId, saveToHistory]);
 
   useEffect(() => {
-    const handleOpenModal = () => setShowNomenclaturesModal(true);
+    const handleOpenModal = () => {
+      setGeometryTemplateActionError('');
+      setShowNomenclaturesModal(true);
+    };
     
     // Listen to our custom event for instant updates within the same window
     window.addEventListener("openNomenclaturesModal", handleOpenModal);
@@ -733,6 +813,116 @@ const ModeloDespiece = () => {
     setServiceCounts(serviceCounts);
   }, [despieces, services, activeDespieceId]);
 
+  const persistGeometryTemplateChange = async (record) => {
+    const uid = currentUser?.uid;
+    if (!uid) throw new Error('Debes estar autenticado para guardar una plantilla privada.');
+    setGeometryTemplateSaving(true);
+    setGeometryTemplateActionError('');
+    try {
+      const saved = await saveGeometryTemplate(uid, record);
+      const nextRecord = saved || record;
+      setGeometryTemplates((previous) => {
+        const withoutRecord = previous.filter((template) => template.id !== nextRecord.id);
+        return [...withoutRecord, nextRecord];
+      });
+      return nextRecord;
+    } catch (error) {
+      setGeometryTemplateActionError(error.message || 'No se pudo guardar la plantilla.');
+      throw error;
+    } finally {
+      setGeometryTemplateSaving(false);
+    }
+  };
+
+  const handleCreateGeometryTemplate = async ({ name, primitive, parameterKey, parameterValue }) => {
+    const record = {
+      id: createGeometryTemplateId(),
+      schemaVersion: TEMPLATE_SCHEMA_VERSION,
+      templateVersion: INITIAL_TEMPLATE_VERSION,
+      name,
+      kind: 'service-geometry',
+      payload: {
+        primitive,
+        parameters: { [parameterKey]: parameterValue }
+      },
+      ownerId: currentUser?.uid
+    };
+    return persistGeometryTemplateChange(record);
+  };
+
+  const handleSaveGeometryTemplate = async (template, { name, primitive, parameterKey, parameterValue }) => {
+    const record = {
+      ...template,
+      schemaVersion: TEMPLATE_SCHEMA_VERSION,
+      templateVersion: (template?.templateVersion || INITIAL_TEMPLATE_VERSION) + 1,
+      name,
+      kind: 'service-geometry',
+      payload: {
+        primitive,
+        parameters: { [parameterKey]: parameterValue }
+      },
+      ownerId: currentUser?.uid
+    };
+    return persistGeometryTemplateChange(record);
+  };
+
+  const handleDuplicateGeometryTemplate = async (template) => {
+    let target = geometryTemplateDuplicateTargetsRef.current.get(template.id);
+    if (!target) {
+      const existingNames = new Set(geometryTemplates.map((item) => item.name));
+      const baseName = `${template.name} copia`;
+      let duplicateName = baseName;
+      let suffix = 2;
+      while (existingNames.has(duplicateName)) {
+        duplicateName = `${baseName} ${suffix}`;
+        suffix += 1;
+      }
+      target = { id: createGeometryTemplateId(), name: duplicateName };
+      geometryTemplateDuplicateTargetsRef.current.set(template.id, target);
+    }
+
+    const duplicate = duplicateGeometryTemplate(template, target.id, { ownerId: currentUser?.uid });
+    const saved = await persistGeometryTemplateChange({ ...duplicate, name: target.name });
+    geometryTemplateDuplicateTargetsRef.current.delete(template.id);
+    return saved;
+  };
+
+  const handleDeleteGeometryTemplate = async (templateId) => {
+    const uid = currentUser?.uid;
+    if (!uid) throw new Error('Debes estar autenticado para eliminar una plantilla privada.');
+    setGeometryTemplateActionError('');
+    try {
+      await deleteGeometryTemplate(uid, templateId);
+      setGeometryTemplates((previous) => previous.filter((template) => template.id !== templateId));
+    } catch (error) {
+      setGeometryTemplateActionError(error.message || 'No se pudo eliminar la plantilla.');
+      throw error;
+    }
+  };
+
+  const handleServiceFormChange = (field, value) => {
+    if (field === 'nombre') setNewServiceNombre(value);
+    if (field === 'nomenclatura') setNewServiceNomenclatura(value);
+    if (field === 'aliases') setNewServiceAliases(value);
+    if (field === 'tipoCobro') setNewServiceTipoCobro(value);
+    if (field === 'geometryTemplateId') setNewServiceGeometryTemplateId(value);
+  };
+
+  const resetServiceDraft = () => {
+    setNewServiceNombre('');
+    setNewServiceNomenclatura('');
+    setNewServiceAliases('');
+    setNewServiceTipoCobro('unidad');
+    setNewServiceGeometryTemplateId('');
+    setEditingService(null);
+  };
+
+  const handleCloseNomenclaturesModal = () => {
+    resetServiceDraft();
+    setGeometryTemplateActionError('');
+    setShowNomenclaturesModal(false);
+  };
+
   const handleAddService = (e) => {
     e.preventDefault();
     const nombreOriginal = newServiceNombre.trim();
@@ -751,7 +941,8 @@ const ModeloDespiece = () => {
       nombreOriginal,
       nomenclatura,
       aliases,
-      tipoCobro: newServiceTipoCobro
+      tipoCobro: newServiceTipoCobro,
+      geometryTemplateId: newServiceGeometryTemplateId
     });
     const nextServices = buildServiceCollection(services, nextService, editingService);
     if (hasDuplicateCanonicalServiceFields(nextServices)) {
@@ -771,6 +962,7 @@ const ModeloDespiece = () => {
     setNewServiceNomenclatura('');
     setNewServiceAliases('');
     setNewServiceTipoCobro('unidad');
+    setNewServiceGeometryTemplateId('');
   };
 
   const handleEditService = (service) => {
@@ -778,6 +970,7 @@ const ModeloDespiece = () => {
       setNewServiceNomenclatura(service.nomenclatura);
       setNewServiceAliases(Array.isArray(service.aliases) ? service.aliases.join(', ') : '');
       setNewServiceTipoCobro(service.tipoCobro);
+      setNewServiceGeometryTemplateId(service.geometryTemplateId || '');
       setEditingService(service.nomenclatura);
   };
 
@@ -1875,187 +2068,41 @@ const ModeloDespiece = () => {
         onConfirm={handleConfirmServiceDictionaryImport}
       />
 
-      {/* MODAL DE NOMENCLATURAS */}
-      {showNomenclaturesModal && !showServiceDictionaryImport && (
-        <div className={estilos.modalOverlay}>
-            <div className={estilos.modalContent} style={{ maxWidth: '600px' }}>
-                <button className={estilos.closeButton} onClick={() => setShowNomenclaturesModal(false)}>×</button>
-                <h3 style={{ color: 'white', textAlign: 'center', marginBottom: '20px' }}>Gestión de Nomenclaturas (Servicios)</h3>
-                <div style={{ marginBottom: '15px' }}>
-                    <button
-                        type="button"
-                        onClick={handleOpenServiceDictionaryImport}
-                        className={estilos.botonAgregar}
-                        style={{ width: '100%' }}
-                    >
-                        Importar diccionario JSON
-                    </button>
-                    <p style={{ color: '#aaa', fontSize: '12px', margin: '6px 0 0' }}>
-                        La importación reemplaza el catálogo sólo después de una confirmación explícita.
-                    </p>
-                </div>
-                <div style={{ display: 'flex', gap: '10px', marginBottom: '15px', alignItems: 'flex-start' }}>
-                    <input
-                        type="text"
-                        value={newServiceNombre}
-                        onChange={(e) => setNewServiceNombre(e.target.value)}
-                        placeholder="Nombre Original (ej: Calado)"
-                        className={estilos.controls}
-                        style={{ flex: 1, margin: 0, height: '40px' }}
-                    />
-                    <input
-                        type="text"
-                        value={newServiceNomenclatura}
-                        onChange={(e) => setNewServiceNomenclatura(e.target.value)}
-                        placeholder="Nomenclatura (ej: CAL)"
-                        className={estilos.controls}
-                        style={{ flex: 1, margin: 0, height: '40px' }}
-                    />
-                    <input
-                        type="text"
-                        value={newServiceAliases}
-                        onChange={(e) => setNewServiceAliases(e.target.value)}
-                        placeholder="Alias (separados por coma)"
-                        aria-label="Alias del servicio"
-                        className={estilos.controls}
-                        style={{ flex: 1, margin: 0, height: '40px' }}
-                    />
-                    <select
-                        value={newServiceTipoCobro}
-                        onChange={(e) => setNewServiceTipoCobro(e.target.value)}
-                        className={estilos.controls}
-                        style={{ flex: 1, margin: 0, height: '40px' }}
-                    >
-                        <option value="unidad">Por Unidad / Hueco</option>
-                        <option value="ml_largo">Metro Lineal (Largo)</option>
-                        <option value="ml_ancho">Metro Lineal (Ancho)</option>
-                        <option value="ml_largo_ancho">Metro Lineal (Largo + Ancho)</option>
-                        <option value="ml_perimetro">Metro Lineal (Perímetro)</option>
-                        <option value="m2">Metro Cuadrado (m²)</option>
-                        <option value="escala_60">Escala Tamaño (cada 60cm)</option>
-                    </select>
-                    <button
-                        onClick={handleAddService}
-                        className={estilos.botonAgregar}
-                        type="button"
-                        style={{ padding: '0 20px', margin: 0, height: '40px', lineHeight: '40px' }}
-                    >
-                        {editingService ? "Actualizar" : "Agregar"}
-                    </button>
-                    {editingService && (
-                        <button
-                            onClick={() => {
-                                setNewServiceNombre('');
-                                setNewServiceNomenclatura('');
-                                setNewServiceAliases('');
-                                setNewServiceTipoCobro('unidad');
-                                setEditingService(null);
-                            }}
-                            className={estilos.botonEliminar}
-                            type="button"
-                            style={{ padding: '0 20px', margin: 0, height: '40px', lineHeight: '40px' }}
-                        >
-                            Cancelar
-                        </button>
-                    )}
-                </div>
-
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                    <input
-                        type="text"
-                        placeholder="Buscar servicio..."
-                        value={searchTerm}
-                        onChange={(e) => setSearchTerm(e.target.value)}
-                        className={estilos.controls}
-                        style={{ margin: 0, height: '30px', flex: '0 1 300px' }}
-                    />
-                    <div style={{ display: 'flex', gap: '10px' }}>
-                        <button 
-                            onClick={handleToggleAllServices}
-                            style={{ background: 'transparent', color: '#28a745', border: '1px solid #28a745', padding: '5px 10px', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}
-                        >
-                            {services.every(s => s.activo !== false) ? 'Ocultar Todos' : 'Mostrar Todos'}
-                        </button>
-                        <button 
-                            onClick={saveUserServicesAsDefault}
-                            style={{ background: 'transparent', color: '#ffc107', border: '1px solid #ffc107', padding: '5px 10px', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}
-                        >
-                            ★ Guardar como Mis Defaults
-                        </button>
-                        <button 
-                            onClick={handleRestoreDefaultServices}
-                            style={{ background: 'transparent', color: '#17a2b8', border: '1px solid #17a2b8', padding: '5px 10px', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}
-                        >
-                            ↻ Restaurar Servicios Excel
-                        </button>
-                    </div>
-                </div>
-                
-                <div style={{ background: '#2c303a', padding: '10px', borderRadius: '5px', maxHeight: '300px', overflowY: 'auto' }}>
-                    {services.length === 0 ? (
-                        <p style={{ color: '#aaa', textAlign: 'center' }}>No hay nomenclaturas agregadas.</p>
-                    ) : (
-                        <table style={{ width: '100%', color: 'white', borderCollapse: 'collapse', fontSize: '14px' }}>
-                            <thead>
-                                <tr style={{ borderBottom: '1px solid #444', textAlign: 'left' }}>
-                                    <th style={{ padding: '8px', width: '30px', textAlign: 'center' }}>✓</th>
-                                    <th style={{ padding: '8px' }}>Nombre</th>
-                                    <th style={{ padding: '8px' }}>Nom</th>
-                                    <th style={{ padding: '8px' }}>Alias</th>
-                                    <th style={{ padding: '8px' }}>Cobro</th>
-                                    <th style={{ padding: '8px', textAlign: 'center' }}>Acción</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {services.filter(s => s.nombreOriginal.toLowerCase().includes(searchTerm.toLowerCase()) || s.nomenclatura.toLowerCase().includes(searchTerm.toLowerCase())).map(s => (
-                                    <tr key={s.nomenclatura} style={{ borderBottom: '1px solid #444', opacity: s.activo === false ? 0.5 : 1 }}>
-                                        <td style={{ padding: '8px', textAlign: 'center' }}>
-                                            <input 
-                                                type="checkbox" 
-                                                checked={s.activo !== false}
-                                                onChange={() => handleToggleServiceActive(s.nomenclatura)}
-                                                style={{ cursor: 'pointer' }}
-                                            />
-                                        </td>
-                                        <td style={{ padding: '8px' }}>{s.nombreOriginal}</td>
-                                        <td style={{ padding: '8px' }}><strong>{s.nomenclatura}</strong></td>
-                                        <td style={{ padding: '8px', color: '#aaa', fontSize: '12px' }}>{Array.isArray(s.aliases) ? s.aliases.join(', ') : ''}</td>
-                                        <td style={{ padding: '8px', color: '#888' }}>
-                                            {s.tipoCobro === 'unidad' ? 'Unidad' : 
-                                             s.tipoCobro === 'ml_largo' ? 'ML (Largo)' :
-                                             s.tipoCobro === 'ml_ancho' ? 'ML (Ancho)' :
-                                             s.tipoCobro === 'ml_largo_ancho' ? 'ML (L+A)' :
-                                             s.tipoCobro === 'ml_perimetro' ? 'ML (Perím)' :
-                                             s.tipoCobro === 'm2' ? 'Área (m²)' :
-                                             s.tipoCobro === 'escala_60' ? 'Esc. 60cm' : s.tipoCobro}
-                                        </td>
-                                        <td style={{ padding: '8px', textAlign: 'center' }}>
-                                            <button 
-                                                onClick={() => handleEditService(s)} 
-                                                className={estilos.botonEliminar}
-                                                style={{ margin: '0 5px 0 0', padding: '4px 8px', fontSize: '12px', background: '#e6a800', border: 'none' }}
-                                                title="Editar"
-                                            >
-                                                ✎
-                                            </button>
-                                            <button 
-                                                onClick={() => handleRemoveService(s.nomenclatura)} 
-                                                className={estilos.botonEliminar}
-                                                style={{ margin: 0, padding: '4px 8px', fontSize: '12px' }}
-                                                title="Eliminar"
-                                            >
-                                                ✖
-                                            </button>
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    )}
-                </div>
-            </div>
-        </div>
-      )}
+      <ServiceNomenclaturesModal
+        isOpen={showNomenclaturesModal && !showServiceDictionaryImport}
+        services={services}
+        serviceForm={{
+          nombre: newServiceNombre,
+          nomenclatura: newServiceNomenclatura,
+          aliases: newServiceAliases,
+          tipoCobro: newServiceTipoCobro,
+          geometryTemplateId: newServiceGeometryTemplateId
+        }}
+        editingService={editingService}
+        searchTerm={searchTerm}
+        templates={geometryTemplates}
+        templatesLoading={geometryTemplatesLoading}
+        templatesError={geometryTemplatesError}
+        templatesWarning={geometryTemplatesWarning}
+        templateActionError={geometryTemplateActionError}
+        templateSaving={geometryTemplateSaving}
+        onClose={handleCloseNomenclaturesModal}
+        onOpenServiceDictionaryImport={handleOpenServiceDictionaryImport}
+        onServiceFormChange={handleServiceFormChange}
+        onSubmitService={handleAddService}
+        onCancelServiceEdit={resetServiceDraft}
+        onSearchChange={setSearchTerm}
+        onToggleServiceActive={handleToggleServiceActive}
+        onToggleAllServices={handleToggleAllServices}
+        onSaveUserServicesAsDefault={saveUserServicesAsDefault}
+        onRestoreDefaultServices={handleRestoreDefaultServices}
+        onEditService={handleEditService}
+        onRemoveService={handleRemoveService}
+        onCreateTemplate={handleCreateGeometryTemplate}
+        onSaveTemplate={handleSaveGeometryTemplate}
+        onDuplicateTemplate={handleDuplicateGeometryTemplate}
+        onDeleteTemplate={handleDeleteGeometryTemplate}
+      />
 
       <div style={{ display: 'flex', gap: '20px', alignItems: 'flex-start', flexWrap: 'wrap' }}>
         {/* PARTE IZQUIERDA: FORMULARIO Y TABLA */}

@@ -54,8 +54,18 @@ beforeEach(() => {
 });
 
 test('service edits preserve canonical identity and metadata', () => {
-  const original = { serviceId: 'svc-fixed', nomenclatura: 'OLD', nombreOriginal: 'Old', aliases: ['legacy'], activo: false, metadata: { source: 'user' } };
+  const original = {
+    serviceId: 'svc-fixed',
+    nomenclatura: 'OLD',
+    nombreOriginal: 'Old',
+    aliases: ['legacy'],
+    activo: false,
+    metadata: { source: 'user' },
+    planProfile: { scope: 'outer-contour', mode: 'fixed', geometries: [] },
+    geometryTemplateId: 'curve-1'
+  };
   expect(updateServiceDefinition(original, { nomenclatura: 'NEW', nombreOriginal: 'New', tipoCobro: 'ml' })).toEqual({ ...original, nomenclatura: 'NEW', nombreOriginal: 'New', tipoCobro: 'ml' });
+  expect(updateServiceDefinition(original, { geometryTemplateId: '' })).not.toHaveProperty('geometryTemplateId');
   expect(updateServiceDefinition(null, { nomenclatura: 'NEW', nombreOriginal: 'New', tipoCobro: 'unidad' }).serviceId).toBe('svc_new');
 });
 

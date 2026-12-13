@@ -1,0 +1,199 @@
+import React from 'react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { getDoc } from 'firebase/firestore';
+import ModeloDespiece from './ModeloDespiece';
+
+const mockListGeometryTemplates = jest.fn();
+const mockSaveGeometryTemplate = jest.fn();
+const mockDeleteGeometryTemplate = jest.fn();
+let mockAuthUser = { uid: 'user-a' };
+
+jest.mock('react-router-dom', () => ({ useParams: () => ({ id: undefined }) }));
+jest.mock('./credenciales', () => ({ db: {} }));
+jest.mock('firebase/firestore', () => ({
+  collection: jest.fn(() => ({})),
+  addDoc: jest.fn(),
+  doc: jest.fn((_db, ...path) => ({ path })),
+  getDoc: jest.fn(),
+  query: jest.fn(() => ({})),
+  where: jest.fn(() => ({})),
+  getDocs: jest.fn(async () => ({ empty: true, docs: [], size: 0 })),
+  setDoc: jest.fn(),
+  updateDoc: jest.fn(),
+  deleteDoc: jest.fn(),
+  writeBatch: jest.fn()
+}));
+jest.mock('./authContext', () => ({ useAuth: () => ({ currentUser: mockAuthUser }) }));
+jest.mock('./ThemeContext', () => ({ useTheme: () => ({ darkMode: false }) }));
+jest.mock('./menu', () => () => <div />);
+jest.mock('./components/Despieces/TabsDespiece', () => () => <div />);
+jest.mock('./components/Despieces/PanelResumen', () => () => <div />);
+jest.mock('./components/Despieces/TablaPiezas', () => () => <div />);
+jest.mock('./components/Despieces/ServicesCarousel', () => () => <div />);
+jest.mock('./components/Despieces/ModuleDetectionSettingsModal', () => () => null);
+jest.mock('./components/Despieces/SuperGroupDialog', () => () => null);
+jest.mock('./components/Despieces/ServicePlanEditor', () => () => null);
+jest.mock('./components/Despieces/ServiceDictionaryImport', () => () => null);
+jest.mock('./services/despiecePersistence', () => ({ persistDespieceSnapshot: jest.fn() }));
+jest.mock('./services/geometryTemplatePersistence', () => ({
+  listGeometryTemplates: (...args) => mockListGeometryTemplates(...args),
+  saveGeometryTemplate: (...args) => mockSaveGeometryTemplate(...args),
+  deleteGeometryTemplate: (...args) => mockDeleteGeometryTemplate(...args)
+}));
+
+const template = (overrides = {}) => ({
+  id: 'curve-1',
+  schemaVersion: 1,
+  templateVersion: 1,
+  name: 'CURVA 1',
+  kind: 'service-geometry',
+  payload: { primitive: 'circle', parameters: { radiusMm: 120 } },
+  ownerId: 'user-a',
+  ...overrides
+});
+
+beforeEach(() => {
+  mockAuthUser = { uid: 'user-a' };
+  mockListGeometryTemplates.mockReset();
+  mockListGeometryTemplates.mockResolvedValue([]);
+  mockSaveGeometryTemplate.mockReset();
+  mockSaveGeometryTemplate.mockImplementation(async (_uid, record) => record);
+  mockDeleteGeometryTemplate.mockReset();
+  mockDeleteGeometryTemplate.mockResolvedValue('curve-1');
+  getDoc.mockResolvedValue({ exists: () => false });
+});
+
+const openModal = async () => {
+  act(() => window.dispatchEvent(new Event('openNomenclaturesModal')));
+  return screen.findByRole('dialog', { name: /gestión de nomenclaturas/i });
+};
+
+test('creates a canonical private template from the guided editor and saves explicitly', async () => {
+  render(<ModeloDespiece />);
+  await openModal();
+
+  fireEvent.click(screen.getByRole('button', { name: /crear plantilla/i }));
+  fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'CURVA 2' } });
+  fireEvent.change(screen.getByLabelText(/primitiva/i), { target: { value: 'circle' } });
+  fireEvent.change(screen.getByLabelText(/medida física/i), { target: { value: 'diameterMm' } });
+  fireEvent.change(screen.getByLabelText(/diámetro en mm/i), { target: { value: '360' } });
+  fireEvent.click(screen.getByRole('button', { name: /guardar nueva plantilla/i }));
+
+  await waitFor(() => expect(mockSaveGeometryTemplate).toHaveBeenCalledTimes(1));
+  const [uid, record] = mockSaveGeometryTemplate.mock.calls[0];
+  expect(uid).toBe('user-a');
+  expect(record).toMatchObject({
+    schemaVersion: 1,
+    templateVersion: 1,
+    name: 'CURVA 2',
+    kind: 'service-geometry',
+    ownerId: 'user-a',
+    payload: { primitive: 'circle', parameters: { diameterMm: 360 } }
+  });
+  expect(record.id).toEqual(expect.any(String));
+});
+
+test('edits with version plus one and duplicates independently with a stable target record', async () => {
+  mockListGeometryTemplates.mockResolvedValue([template()]);
+  render(<ModeloDespiece />);
+  await openModal();
+
+  fireEvent.click(screen.getByRole('button', { name: /editar curva 1/i }));
+  fireEvent.change(screen.getByLabelText(/radio en mm/i), { target: { value: '140' } });
+  fireEvent.click(screen.getByRole('button', { name: /guardar cambios de plantilla/i }));
+  await waitFor(() => expect(mockSaveGeometryTemplate).toHaveBeenCalledTimes(1));
+  expect(mockSaveGeometryTemplate.mock.calls[0][1]).toMatchObject({
+    id: 'curve-1',
+    templateVersion: 2,
+    payload: { parameters: { radiusMm: 140 } }
+  });
+
+  fireEvent.click(screen.getByRole('button', { name: /duplicar curva 1/i }));
+  await waitFor(() => expect(mockSaveGeometryTemplate).toHaveBeenCalledTimes(2));
+  const duplicate = mockSaveGeometryTemplate.mock.calls[1][1];
+  expect(duplicate.id).not.toBe('curve-1');
+  expect(duplicate.name).toMatch(/copia/i);
+  expect(duplicate.templateVersion).toBe(1);
+  expect(duplicate.payload).toEqual({ primitive: 'circle', parameters: { radiusMm: 140 } });
+  expect(duplicate.payload).not.toBe(template().payload);
+});
+
+test('associates and clears an optional template while preserving service metadata and planProfile', async () => {
+  mockListGeometryTemplates.mockResolvedValue([template()]);
+  render(<ModeloDespiece />);
+  await openModal();
+
+  fireEvent.change(screen.getByLabelText(/nombre original/i), { target: { value: 'Servicio CAD' } });
+  fireEvent.change(screen.getByLabelText(/^Nomenclatura$/i), { target: { value: 'CAD' } });
+  fireEvent.change(screen.getByLabelText(/geometría asociada/i), { target: { value: 'curve-1' } });
+  fireEvent.click(screen.getByRole('button', { name: /agregar/i }));
+  expect(screen.getByText('CAD', { exact: true })).toBeInTheDocument();
+  expect(screen.getByText(/Geometría: CURVA 1/i)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: /editar servicio servicio cad/i }));
+  fireEvent.click(screen.getByRole('button', { name: /quitar geometría/i }));
+  expect(screen.getByLabelText(/geometría asociada/i)).toHaveValue('');
+  fireEvent.click(screen.getByRole('button', { name: /actualizar/i }));
+  expect(screen.getByText('CAD', { exact: true })).toBeInTheDocument();
+  expect(screen.queryByText(/Geometría: CURVA 1/i)).not.toBeInTheDocument();
+  expect(mockSaveGeometryTemplate).not.toHaveBeenCalled();
+});
+
+test('deletes only after explicit confirmation and surfaces failed persistence', async () => {
+  mockListGeometryTemplates.mockResolvedValue([template()]);
+  mockSaveGeometryTemplate.mockRejectedValue(new Error('offline persistence'));
+  render(<ModeloDespiece />);
+  await openModal();
+
+  fireEvent.click(screen.getByRole('button', { name: /crear plantilla/i }));
+  fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'Fallida' } });
+  fireEvent.change(screen.getByLabelText(/radio en mm/i), { target: { value: '25' } });
+  fireEvent.click(screen.getByRole('button', { name: /guardar nueva plantilla/i }));
+  await waitFor(() => expect(screen.getAllByRole('alert').map((alert) => alert.textContent).join(' ')).toMatch(/offline persistence/i));
+
+  fireEvent.click(screen.getByRole('button', { name: /cancelar plantilla/i }));
+  fireEvent.click(screen.getByRole('button', { name: /eliminar curva 1/i }));
+  expect(mockDeleteGeometryTemplate).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: /confirmar eliminación de curva 1/i }));
+  await waitFor(() => expect(mockDeleteGeometryTemplate).toHaveBeenCalledWith('user-a', 'curve-1'));
+});
+
+test('cancel leaves catalog and template persistence untouched', async () => {
+  render(<ModeloDespiece />);
+  await openModal();
+
+  fireEvent.change(screen.getByLabelText(/nombre original/i), { target: { value: 'No guardar' } });
+  fireEvent.change(screen.getByLabelText(/^Nomenclatura$/i), { target: { value: 'NO_SAVE' } });
+  fireEvent.click(screen.getByRole('button', { name: /crear plantilla/i }));
+  fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'Borrador' } });
+  fireEvent.click(screen.getByRole('button', { name: /cancelar plantilla/i }));
+  fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }));
+
+  expect(mockSaveGeometryTemplate).not.toHaveBeenCalled();
+  expect(mockDeleteGeometryTemplate).not.toHaveBeenCalled();
+});
+
+test('ignores stale library loads and clears templates on logout', async () => {
+  let resolveA;
+  let resolveB;
+  mockListGeometryTemplates.mockImplementation((uid) => new Promise((resolve) => {
+    if (uid === 'user-a') resolveA = resolve;
+    if (uid === 'user-b') resolveB = resolve;
+  }));
+  const { rerender } = render(<ModeloDespiece />);
+  await waitFor(() => expect(mockListGeometryTemplates).toHaveBeenCalledWith('user-a'));
+
+  mockAuthUser = { uid: 'user-b' };
+  rerender(<ModeloDespiece />);
+  await waitFor(() => expect(mockListGeometryTemplates).toHaveBeenCalledWith('user-b'));
+  await act(async () => resolveB([template({ id: 'b-template', name: 'B template', ownerId: 'user-b' })]));
+  await act(async () => resolveA([template({ id: 'a-template', name: 'A template' })]));
+
+  await openModal();
+  expect(screen.getByRole('button', { name: /editar b template/i })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /editar a template/i })).not.toBeInTheDocument();
+
+  mockAuthUser = null;
+  rerender(<ModeloDespiece />);
+  expect(screen.queryByRole('button', { name: /editar b template/i })).not.toBeInTheDocument();
+});
