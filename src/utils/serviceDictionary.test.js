@@ -124,6 +124,30 @@ describe('service dictionary parser and validator', () => {
     expect(result.services[0].planProfile).toEqual(profile);
   });
 
+  test('preserves optional geometryTemplateId through validation and import normalization', () => {
+    const result = parseServiceDictionary(dictionary({
+      services: [service({ geometryTemplateId: 'curve-1' })]
+    }));
+
+    expect(result.valid).toBe(true);
+    expect(result.services[0].geometryTemplateId).toBe('curve-1');
+  });
+
+  test('does not make geometryTemplateId required and reports malformed optional values', () => {
+    const legacy = parseServiceDictionary(dictionary({
+      services: [service()]
+    }));
+    const invalid = validateServiceDictionary(dictionary({
+      services: [service({ geometryTemplateId: 'not a safe id' })]
+    }));
+
+    expect(legacy.valid).toBe(true);
+    expect(legacy.services[0]).not.toHaveProperty('geometryTemplateId');
+    expect(invalid.errors).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: 'services[0].geometryTemplateId' })
+    ]));
+  });
+
   test('rejects unsupported geometry vocabulary and duplicate geometry identifiers', () => {
     const result = validateServiceDictionary(dictionary({
       services: [service({
