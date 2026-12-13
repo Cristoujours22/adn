@@ -51,6 +51,7 @@ const ServiceNomenclaturesModal = ({
   templatesWarning = '',
   templateActionError = '',
   templateSaving = false,
+  onRetryTemplates,
   onClose,
   onOpenServiceDictionaryImport,
   onServiceFormChange,
@@ -215,9 +216,15 @@ const ServiceNomenclaturesModal = ({
     };
     try {
       if (templateMode === 'edit') {
-        await onSaveTemplate?.(templateBeingEdited, details);
+        if (typeof onSaveTemplate !== 'function') {
+          throw new Error('La operación de edición no está disponible.');
+        }
+        await onSaveTemplate(templateBeingEdited, details);
       } else {
-        await onCreateTemplate?.(details);
+        if (typeof onCreateTemplate !== 'function') {
+          throw new Error('La operación de creación no está disponible.');
+        }
+        await onCreateTemplate(details);
       }
       setTemplateMode('library');
       setTemplateBeingEdited(null);
@@ -231,18 +238,25 @@ const ServiceNomenclaturesModal = ({
   const confirmDelete = async () => {
     if (!pendingDeleteId) return;
     try {
-      await onDeleteTemplate?.(pendingDeleteId);
+      if (typeof onDeleteTemplate !== 'function') {
+        throw new Error('La operación de eliminación no está disponible.');
+      }
+      await onDeleteTemplate(pendingDeleteId);
       setPendingDeleteId(null);
+      setTemplateFormError('');
     } catch (error) {
-      setPendingDeleteId(null);
+      setTemplateFormError(error.message || 'No se pudo eliminar la plantilla.');
     }
   };
 
   const duplicateTemplate = async (template) => {
     try {
-      await onDuplicateTemplate?.(template);
+      if (typeof onDuplicateTemplate !== 'function') {
+        throw new Error('La operación de duplicación no está disponible.');
+      }
+      await onDuplicateTemplate(template);
     } catch (error) {
-      // The parent owns persistence errors and exposes them through templateActionError.
+      setTemplateFormError(error.message || 'No se pudo duplicar la plantilla.');
     }
   };
 
@@ -349,8 +363,16 @@ const ServiceNomenclaturesModal = ({
               {templateMode === 'library' && <button type="button" className={styles.primaryButton} onClick={beginCreateTemplate}>Crear plantilla</button>}
             </div>
             <p className={styles.help}>Plantillas privadas, versionadas y editables sin escribir JSON.</p>
-            {templatesError && <p className={styles.alert} role="alert">{templatesError}</p>}
+            {templatesError && (
+              <div className={styles.actionRow}>
+                <p className={styles.alert} role="alert">{templatesError}</p>
+                <button type="button" className={styles.secondaryButton} onClick={() => onRetryTemplates?.()}>
+                  Reintentar carga de plantillas
+                </button>
+              </div>
+            )}
             {templateActionError && <p className={styles.alert} role="alert">{templateActionError}</p>}
+            {templateFormError && templateMode === 'library' && !templateActionError && <p className={styles.alert} role="alert">{templateFormError}</p>}
             {templatesWarning && <p className={styles.warning} role="status">{templatesWarning}</p>}
 
             {templateMode !== 'library' && (
@@ -383,7 +405,7 @@ const ServiceNomenclaturesModal = ({
                   </label>
                 </div>
                 <p className={styles.help}>El registro se guarda con schema/version/owner y un único parámetro físico compatible.</p>
-                {templateFormError && <p className={styles.alert} role="alert">{templateFormError}</p>}
+                {templateFormError && !templateActionError && <p className={styles.alert} role="alert">{templateFormError}</p>}
                 <div className={styles.actionRow}>
                   <button type="submit" className={styles.primaryButton} disabled={templateSaving}>
                     {templateSaving ? 'Guardando…' : templateMode === 'edit' ? 'Guardar cambios de plantilla' : 'Guardar nueva plantilla'}
@@ -439,7 +461,14 @@ const ServiceNomenclaturesModal = ({
               <label className={styles.searchField} htmlFor="service-search"><span>Buscar servicio</span><input id="service-search" type="search" placeholder="Buscar servicio..." value={searchTerm} onChange={(event) => onSearchChange?.(event.target.value)} /></label>
             </div>
             <div className={styles.catalogActions}>
-              <button type="button" className={styles.secondaryButton} onClick={onToggleAllServices}>{services.every((service) => service.activo !== false) ? 'Ocultar Todos' : 'Mostrar Todos'}</button>
+              <button
+                type="button"
+                className={styles.secondaryButton}
+                disabled={services.length === 0}
+                onClick={onToggleAllServices}
+              >
+                {services.length === 0 ? 'Sin servicios' : services.every((service) => service.activo !== false) ? 'Ocultar Todos' : 'Mostrar Todos'}
+              </button>
               <button type="button" className={styles.secondaryButton} onClick={onSaveUserServicesAsDefault}>Guardar como Mis Defaults</button>
               <button type="button" className={styles.secondaryButton} onClick={onRestoreDefaultServices}>Restaurar Servicios Excel</button>
             </div>
@@ -447,9 +476,9 @@ const ServiceNomenclaturesModal = ({
               <div className={styles.serviceList}>
                 {filteredServices.map((service) => (
                   <article className={styles.serviceCard} key={service.nomenclatura || service.code}>
-                    <label className={styles.activeToggle}><input type="checkbox" checked={service.activo !== false} onChange={() => onToggleServiceActive?.(service.nomenclatura)} /><span>Activo</span></label>
+                    <label className={styles.activeToggle}><input type="checkbox" checked={service.activo !== false} onChange={() => onToggleServiceActive?.(serviceCode(service))} /><span>Activo</span></label>
                     <div><strong>{serviceName(service)}</strong><span>{serviceCode(service)}</span><small>{Array.isArray(service.aliases) ? service.aliases.join(', ') : ''}</small>{service.geometryTemplateId && <small>Geometría: {templates.find((template) => template.id === service.geometryTemplateId)?.name || service.geometryTemplateId}</small>}</div>
-                    <div className={styles.cardActions}><button type="button" className={styles.secondaryButton} aria-label={`Editar servicio ${serviceName(service)}`} onClick={() => onEditService?.(service)}>Editar</button><button type="button" className={styles.dangerButton} aria-label={`Eliminar servicio ${serviceName(service)}`} onClick={() => onRemoveService?.(service.nomenclatura)}>Eliminar</button></div>
+                    <div className={styles.cardActions}><button type="button" className={styles.secondaryButton} aria-label={`Editar servicio ${serviceName(service)}`} onClick={() => onEditService?.(service)}>Editar</button><button type="button" className={styles.dangerButton} aria-label={`Eliminar servicio ${serviceName(service)}`} onClick={() => onRemoveService?.(serviceCode(service))}>Eliminar</button></div>
                   </article>
                 ))}
               </div>

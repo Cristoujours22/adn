@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { doc, getDoc, getDocs } from 'firebase/firestore';
-import ModeloDespiece, { coordinateSnapshotPersistence, resolveDuplicateDocumentId, updateServiceDefinition } from './ModeloDespiece';
+import ModeloDespiece, { buildServiceCollection, coordinateSnapshotPersistence, resolveDuplicateDocumentId, updateServiceDefinition } from './ModeloDespiece';
 
 const mockPersistDespieceSnapshot = jest.fn();
 const mockCurrentUser = { uid: 'test-user' };
@@ -51,6 +51,21 @@ beforeEach(() => {
   getDocs.mockResolvedValue({ empty: true, docs: [], size: 0 });
   mockPersistDespieceSnapshot.mockReset();
   mockPersistDespieceSnapshot.mockImplementation(async (_snapshot, _firestore, options) => { options.onPrimaryCommit({ documentId: 'generated' }); return { documentId: 'generated', secondary: { history: 'skipped', defaults: 'skipped' }, retry: null }; });
+});
+
+test('partial service updates preserve an existing geometry association unless explicitly cleared', () => {
+  const original = {
+    serviceId: 'svc-fixed',
+    nomenclatura: 'CAD',
+    nombreOriginal: 'Servicio CAD',
+    geometryTemplateId: 'curve-1'
+  };
+
+  expect(buildServiceCollection([original], { nombreOriginal: 'Servicio CAD editado' }, 'CAD')[0]).toMatchObject({
+    nombreOriginal: 'Servicio CAD editado',
+    geometryTemplateId: 'curve-1'
+  });
+  expect(buildServiceCollection([original], { geometryTemplateId: '' }, 'CAD')[0]).not.toHaveProperty('geometryTemplateId');
 });
 
 test('service edits preserve canonical identity and metadata', () => {

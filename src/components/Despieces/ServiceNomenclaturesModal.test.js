@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ServiceNomenclaturesModal from './ServiceNomenclaturesModal';
 
@@ -201,7 +201,7 @@ test('supports edit, duplicate, select, clear, and confirmed delete actions', ()
   expect(onDeleteTemplate).toHaveBeenCalledWith('curve-1');
 });
 
-test('surfaces loading, empty, invalid-record, and persistence failure states', () => {
+test('surfaces loading, catalog warning, empty, and persistence failure states', () => {
   const { rerender, props } = renderModal({ templatesLoading: true });
   expect(screen.getByText(/cargando plantillas/i)).toBeInTheDocument();
 
@@ -212,4 +212,64 @@ test('surfaces loading, empty, invalid-record, and persistence failure states', 
   expect(screen.getByText(/no hay plantillas privadas/i)).toBeInTheDocument();
   expect(screen.getByText(/1 registro inválido/i)).toBeInTheDocument();
   expect(screen.getByRole('alert')).toHaveTextContent('No se pudo guardar');
+});
+
+test('keeps the create draft and reports a missing create callback', async () => {
+  renderModal({ onCreateTemplate: undefined });
+
+  fireEvent.click(screen.getByRole('button', { name: /crear plantilla/i }));
+  fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'Borrador sin callback' } });
+  fireEvent.change(screen.getByLabelText(/radio en mm/i), { target: { value: '20' } });
+  fireEvent.click(screen.getByRole('button', { name: /guardar nueva plantilla/i }));
+
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/operación de creación no está disponible/i));
+  expect(screen.getByLabelText(/nombre de la plantilla/i)).toHaveValue('Borrador sin callback');
+});
+
+test('keeps the edit draft and reports a missing edit callback', async () => {
+  renderModal({ templates: [template], onSaveTemplate: undefined });
+
+  fireEvent.click(screen.getByRole('button', { name: /editar curva 1/i }));
+  fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'Edición sin callback' } });
+  fireEvent.click(screen.getByRole('button', { name: /guardar cambios de plantilla/i }));
+
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/operación de edición no está disponible/i));
+  expect(screen.getByLabelText(/nombre de la plantilla/i)).toHaveValue('Edición sin callback');
+});
+
+test('keeps delete confirmation and reports missing or failed delete mutations', async () => {
+  const { rerender, props } = renderModal({ templates: [template], onDeleteTemplate: undefined });
+  fireEvent.click(screen.getByRole('button', { name: /eliminar curva 1/i }));
+  fireEvent.click(screen.getByRole('button', { name: /confirmar eliminación de curva 1/i }));
+
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/operación de eliminación no está disponible/i));
+  expect(screen.getByRole('group', { name: /confirmación de eliminación de curva 1/i })).toBeInTheDocument();
+
+  const onDeleteTemplate = jest.fn().mockRejectedValue(new Error('delete failed'));
+  rerender(<ServiceNomenclaturesModal {...props} onDeleteTemplate={onDeleteTemplate} />);
+  fireEvent.click(screen.getByRole('button', { name: /confirmar eliminación de curva 1/i }));
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('delete failed'));
+  expect(screen.getByRole('group', { name: /confirmación de eliminación de curva 1/i })).toBeInTheDocument();
+});
+
+test('uses service codes for code-only toggle and delete actions', () => {
+  const onToggleServiceActive = jest.fn();
+  const onRemoveService = jest.fn();
+  renderModal({
+    services: [{ code: 'CODE_ONLY', name: 'Servicio sólo código' }],
+    onToggleServiceActive,
+    onRemoveService
+  });
+
+  fireEvent.click(screen.getByRole('checkbox', { name: /activo/i }));
+  fireEvent.click(screen.getByRole('button', { name: /eliminar servicio servicio sólo código/i }));
+  expect(onToggleServiceActive).toHaveBeenCalledWith('CODE_ONLY');
+  expect(onRemoveService).toHaveBeenCalledWith('CODE_ONLY');
+});
+
+test('does not offer hide-all for an empty catalog', () => {
+  renderModal();
+
+  expect(screen.queryByRole('button', { name: /ocultar todos/i })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /sin servicios/i })).toBeDisabled();
 });

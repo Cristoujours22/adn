@@ -94,7 +94,8 @@ test('creates a canonical private template from the guided editor and saves expl
 });
 
 test('edits with version plus one and duplicates independently with a stable target record', async () => {
-  mockListGeometryTemplates.mockResolvedValue([template()]);
+  const source = template();
+  mockListGeometryTemplates.mockResolvedValue([source]);
   render(<ModeloDespiece />);
   await openModal();
 
@@ -115,7 +116,66 @@ test('edits with version plus one and duplicates independently with a stable tar
   expect(duplicate.name).toMatch(/copia/i);
   expect(duplicate.templateVersion).toBe(1);
   expect(duplicate.payload).toEqual({ primitive: 'circle', parameters: { radiusMm: 140 } });
-  expect(duplicate.payload).not.toBe(template().payload);
+  expect(duplicate.payload).not.toBe(source.payload);
+});
+
+test('does not let a deferred initial list overwrite a successful template creation', async () => {
+  let resolveList;
+  mockListGeometryTemplates.mockImplementation(() => new Promise((resolve) => {
+    resolveList = resolve;
+  }));
+  render(<ModeloDespiece />);
+  await openModal();
+
+  fireEvent.click(screen.getByRole('button', { name: /crear plantilla/i }));
+  fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'Creada durante carga' } });
+  fireEvent.change(screen.getByLabelText(/radio en mm/i), { target: { value: '25' } });
+  fireEvent.click(screen.getByRole('button', { name: /guardar nueva plantilla/i }));
+  await waitFor(() => expect(mockSaveGeometryTemplate).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(screen.getByRole('button', { name: /editar creada durante carga/i })).toBeInTheDocument());
+
+  await act(async () => resolveList([template({ id: 'stale-template', name: 'Carga antigua' })]));
+  expect(screen.getByRole('button', { name: /editar creada durante carga/i })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /editar carga antigua/i })).not.toBeInTheDocument();
+});
+
+test('retries a transient template-list failure from the open modal', async () => {
+  mockListGeometryTemplates
+    .mockRejectedValueOnce(new Error('temporary list failure'))
+    .mockResolvedValueOnce([template({ id: 'retried-template', name: 'Recuperada' })]);
+  render(<ModeloDespiece />);
+  await openModal();
+
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('temporary list failure'));
+  fireEvent.click(screen.getByRole('button', { name: /reintentar carga de plantillas/i }));
+  await waitFor(() => expect(screen.getByRole('button', { name: /editar recuperada/i })).toBeInTheDocument());
+});
+
+test('reuses a pending create target after an ambiguous failure without duplicating the draft', async () => {
+  let attempts = 0;
+  mockSaveGeometryTemplate.mockImplementation(async (_uid, record) => {
+    attempts += 1;
+    if (attempts === 1) {
+      const error = new Error('ambiguous persistence result');
+      error.code = 'unavailable';
+      throw error;
+    }
+    return record;
+  });
+  render(<ModeloDespiece />);
+  await openModal();
+
+  fireEvent.click(screen.getByRole('button', { name: /crear plantilla/i }));
+  fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'Reintento seguro' } });
+  fireEvent.change(screen.getByLabelText(/radio en mm/i), { target: { value: '35' } });
+  fireEvent.click(screen.getByRole('button', { name: /guardar nueva plantilla/i }));
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('ambiguous persistence result'));
+  const firstTargetId = mockSaveGeometryTemplate.mock.calls[0][1].id;
+
+  fireEvent.click(screen.getByRole('button', { name: /guardar nueva plantilla/i }));
+  await waitFor(() => expect(mockSaveGeometryTemplate).toHaveBeenCalledTimes(2));
+  expect(mockSaveGeometryTemplate.mock.calls[1][1].id).toBe(firstTargetId);
+  expect(screen.getByRole('button', { name: /editar reintento seguro/i })).toBeInTheDocument();
 });
 
 test('associates and clears an optional template while preserving service metadata and planProfile', async () => {

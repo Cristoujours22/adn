@@ -88,7 +88,10 @@ export const updateServiceDefinition = (service, changes) => {
     serviceId: service?.serviceId || deterministicServiceId(changes.nomenclatura)
   };
 
-  if (Object.prototype.hasOwnProperty.call(changes, 'geometryTemplateId') && !changes.geometryTemplateId) {
+  if (
+    Object.prototype.hasOwnProperty.call(changes, 'geometryTemplateId')
+    && (changes.geometryTemplateId === '' || changes.geometryTemplateId == null)
+  ) {
     delete nextService.geometryTemplateId;
   }
 
@@ -225,6 +228,8 @@ export const normalizeStoredService = (service) => {
   return service.tipoCobro ? service : { ...service, tipoCobro: 'unidad' };
 };
 
+const getServiceCode = (service) => service?.nomenclatura || service?.code || '';
+
 export const getServiceCollisionMessage = (collisions) => collisions
   .map((collision) => collision.message)
   .join(' ');
@@ -234,7 +239,10 @@ export const buildServiceCollection = (services, nextService, editingService = n
     ? services.map((service) => {
       if (service.nomenclatura !== editingService) return service;
       const mergedService = { ...service, ...nextService };
-      if (!Object.prototype.hasOwnProperty.call(nextService, 'geometryTemplateId')) {
+      if (
+        Object.prototype.hasOwnProperty.call(nextService, 'geometryTemplateId')
+        && (nextService.geometryTemplateId === '' || nextService.geometryTemplateId == null)
+      ) {
         delete mergedService.geometryTemplateId;
       }
       return mergedService;
@@ -276,6 +284,7 @@ const ModeloDespiece = () => {
   const [geometryTemplateActionError, setGeometryTemplateActionError] = useState('');
   const [geometryTemplateSaving, setGeometryTemplateSaving] = useState(false);
   const geometryTemplatesLoadVersionRef = useRef(0);
+  const geometryTemplateCreateTargetRef = useRef(null);
   const geometryTemplateDuplicateTargetsRef = useRef(new Map());
   const [showModuleDetectionSettings, setShowModuleDetectionSettings] = useState(false);
   const [moduleDetectionConfig, setModuleDetectionConfig] = useState(() => normalizeModuleDetectionConfig(DEFAULT_MODULE_DETECTION_CONFIG));
@@ -318,11 +327,15 @@ const ModeloDespiece = () => {
     fetchUserCargo();
   }, [currentUser]);
 
-  useEffect(() => {
+  const loadGeometryTemplates = useCallback((isCancelled = () => false) => {
     const uid = currentUser?.uid;
     const loadVersion = geometryTemplatesLoadVersionRef.current + 1;
     geometryTemplatesLoadVersionRef.current = loadVersion;
-    let cancelled = false;
+    const isCurrentLoad = () => (
+      !isCancelled()
+      && geometryTemplatesAuthUidRef.current === uid
+      && geometryTemplatesLoadVersionRef.current === loadVersion
+    );
 
     if (!uid) {
       setGeometryTemplates([]);
@@ -331,7 +344,7 @@ const ModeloDespiece = () => {
       setGeometryTemplatesWarning('');
       setGeometryTemplateActionError('');
       setGeometryTemplateSaving(false);
-      return () => { cancelled = true; };
+      return Promise.resolve([]);
     }
 
     setGeometryTemplates([]);
@@ -341,9 +354,9 @@ const ModeloDespiece = () => {
     setGeometryTemplateActionError('');
     setGeometryTemplateSaving(false);
 
-    listGeometryTemplates(uid)
+    return listGeometryTemplates(uid)
       .then((templates) => {
-        if (cancelled || geometryTemplatesLoadVersionRef.current !== loadVersion) return;
+        if (!isCurrentLoad()) return templates;
         setGeometryTemplates(Array.isArray(templates) ? templates : []);
         const invalidCount = Array.isArray(templates?.invalidRecords) ? templates.invalidRecords.length : 0;
         setGeometryTemplatesWarning(
@@ -352,15 +365,21 @@ const ModeloDespiece = () => {
             : ''
         );
         setGeometryTemplatesLoading(false);
+        return templates;
       })
       .catch((error) => {
-        if (cancelled || geometryTemplatesLoadVersionRef.current !== loadVersion) return;
+        if (!isCurrentLoad()) return null;
         setGeometryTemplatesError(error.message || 'No se pudo cargar la biblioteca de plantillas.');
         setGeometryTemplatesLoading(false);
+        return null;
       });
-
-    return () => { cancelled = true; };
   }, [currentUser?.uid]);
+
+  useEffect(() => {
+    let cancelled = false;
+    loadGeometryTemplates(() => cancelled);
+    return () => { cancelled = true; };
+  }, [loadGeometryTemplates]);
 
   // Función para cargar servicios del usuario desde Firestore
   const loadUserServices = useCallback(async () => {
@@ -820,21 +839,22 @@ const ModeloDespiece = () => {
 
   const persistGeometryTemplateChange = async (record) => {
     const uid = currentUser?.uid;
-    const loadVersion = geometryTemplatesLoadVersionRef.current;
-    const isCurrentSession = () => (
-      geometryTemplatesAuthUidRef.current === uid
-      && geometryTemplatesLoadVersionRef.current === loadVersion
-    );
+    const isCurrentSession = () => geometryTemplatesAuthUidRef.current === uid;
     if (!uid) throw new Error('Debes estar autenticado para guardar una plantilla privada.');
     setGeometryTemplateSaving(true);
     setGeometryTemplateActionError('');
     try {
       const saved = await saveGeometryTemplate(uid, record);
       const nextRecord = saved || record;
-      if (isCurrentSession()) setGeometryTemplates((previous) => {
-        const withoutRecord = previous.filter((template) => template.id !== nextRecord.id);
-        return [...withoutRecord, nextRecord];
-      });
+      if (isCurrentSession()) {
+        geometryTemplatesLoadVersionRef.current += 1;
+        setGeometryTemplates((previous) => {
+          const withoutRecord = previous.filter((template) => template.id !== nextRecord.id);
+          return [...withoutRecord, nextRecord];
+        });
+        setGeometryTemplatesError('');
+        setGeometryTemplatesLoading(false);
+      }
       return nextRecord;
     } catch (error) {
       if (isCurrentSession()) setGeometryTemplateActionError(error.message || 'No se pudo guardar la plantilla.');
@@ -845,8 +865,14 @@ const ModeloDespiece = () => {
   };
 
   const handleCreateGeometryTemplate = async ({ name, primitive, parameterKey, parameterValue }) => {
+    const draftKey = JSON.stringify({ name, primitive, parameterKey, parameterValue });
+    const pendingTarget = geometryTemplateCreateTargetRef.current;
+    const targetId = pendingTarget?.key === draftKey
+      ? pendingTarget.id
+      : createGeometryTemplateId();
+    geometryTemplateCreateTargetRef.current = { key: draftKey, id: targetId };
     const record = {
-      id: createGeometryTemplateId(),
+      id: targetId,
       schemaVersion: TEMPLATE_SCHEMA_VERSION,
       templateVersion: INITIAL_TEMPLATE_VERSION,
       name,
@@ -857,7 +883,11 @@ const ModeloDespiece = () => {
       },
       ownerId: currentUser?.uid
     };
-    return persistGeometryTemplateChange(record);
+    const saved = await persistGeometryTemplateChange(record);
+    if (geometryTemplateCreateTargetRef.current?.key === draftKey) {
+      geometryTemplateCreateTargetRef.current = null;
+    }
+    return saved;
   };
 
   const handleSaveGeometryTemplate = async (template, { name, primitive, parameterKey, parameterValue }) => {
@@ -899,17 +929,16 @@ const ModeloDespiece = () => {
 
   const handleDeleteGeometryTemplate = async (templateId) => {
     const uid = currentUser?.uid;
-    const loadVersion = geometryTemplatesLoadVersionRef.current;
-    const isCurrentSession = () => (
-      geometryTemplatesAuthUidRef.current === uid
-      && geometryTemplatesLoadVersionRef.current === loadVersion
-    );
+    const isCurrentSession = () => geometryTemplatesAuthUidRef.current === uid;
     if (!uid) throw new Error('Debes estar autenticado para eliminar una plantilla privada.');
     setGeometryTemplateActionError('');
     try {
       await deleteGeometryTemplate(uid, templateId);
       if (isCurrentSession()) {
+        geometryTemplatesLoadVersionRef.current += 1;
         setGeometryTemplates((previous) => previous.filter((template) => template.id !== templateId));
+        setGeometryTemplatesError('');
+        setGeometryTemplatesLoading(false);
       }
     } catch (error) {
       if (isCurrentSession()) setGeometryTemplateActionError(error.message || 'No se pudo eliminar la plantilla.');
@@ -954,14 +983,21 @@ const ModeloDespiece = () => {
     const existingService = editingService
       ? services.find((service) => service.nomenclatura === editingService)
       : null;
-    const nextService = updateServiceDefinition(existingService, {
+    const serviceChanges = {
       nombreOriginal,
       nomenclatura,
       aliases,
       tipoCobro: newServiceTipoCobro,
       geometryTemplateId: newServiceGeometryTemplateId
-    });
-    const nextServices = buildServiceCollection(services, nextService, editingService);
+    };
+    const nextService = updateServiceDefinition(existingService, serviceChanges);
+    const nextServices = buildServiceCollection(
+      services,
+      editingService && !Object.prototype.hasOwnProperty.call(nextService, 'geometryTemplateId')
+        ? { ...nextService, geometryTemplateId: serviceChanges.geometryTemplateId }
+        : nextService,
+      editingService
+    );
     if (hasDuplicateCanonicalServiceFields(nextServices)) {
       alert('Ya existe otro servicio con ese nombre o nomenclatura.');
       return;
@@ -991,12 +1027,14 @@ const ModeloDespiece = () => {
       setEditingService(service.nomenclatura);
   };
 
-  const handleRemoveService = (nomenclaturaToRemove) => {
-    setServices(services.filter(s => s.nomenclatura !== nomenclaturaToRemove));
+  const handleRemoveService = (serviceCode) => {
+    setServices(services.filter((service) => getServiceCode(service) !== serviceCode));
   };
 
-  const handleToggleServiceActive = (nomen) => {
-    setServices(services.map(s => s.nomenclatura === nomen ? { ...s, activo: s.activo === false ? true : false } : s));
+  const handleToggleServiceActive = (serviceCode) => {
+    setServices(services.map((service) => getServiceCode(service) === serviceCode
+      ? { ...service, activo: service.activo === false ? true : false }
+      : service));
   };
 
   const handleToggleAllServices = () => {
@@ -2103,6 +2141,7 @@ const ModeloDespiece = () => {
         templatesWarning={geometryTemplatesWarning}
         templateActionError={geometryTemplateActionError}
         templateSaving={geometryTemplateSaving}
+        onRetryTemplates={() => loadGeometryTemplates()}
         onClose={handleCloseNomenclaturesModal}
         onOpenServiceDictionaryImport={handleOpenServiceDictionaryImport}
         onServiceFormChange={handleServiceFormChange}
