@@ -255,6 +255,7 @@ const ServiceNomenclaturesModal = ({
         throw new Error('La operación de duplicación no está disponible.');
       }
       await onDuplicateTemplate(template);
+      setTemplateFormError('');
     } catch (error) {
       setTemplateFormError(error.message || 'No se pudo duplicar la plantilla.');
     }
@@ -366,9 +367,15 @@ const ServiceNomenclaturesModal = ({
             {templatesError && (
               <div className={styles.actionRow}>
                 <p className={styles.alert} role="alert">{templatesError}</p>
-                <button type="button" className={styles.secondaryButton} onClick={() => onRetryTemplates?.()}>
-                  Reintentar carga de plantillas
-                </button>
+                {typeof onRetryTemplates === 'function' ? (
+                  <button type="button" className={styles.secondaryButton} onClick={onRetryTemplates}>
+                    Reintentar carga de plantillas
+                  </button>
+                ) : (
+                  <p className={styles.alert} role="alert">
+                    El reintento de carga no está disponible. Recarga la página para volver a intentarlo.
+                  </p>
+                )}
               </div>
             )}
             {templateActionError && <p className={styles.alert} role="alert">{templateActionError}</p>}

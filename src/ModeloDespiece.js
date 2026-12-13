@@ -59,6 +59,8 @@ import {
   saveGeometryTemplate
 } from './services/geometryTemplatePersistence';
 
+const MAX_PENDING_GEOMETRY_TEMPLATE_CREATES = 8;
+
 export const shouldApplyHydratedServiceCatalog = (loadVersion, currentVersion) => (
   loadVersion === currentVersion
 );
@@ -284,7 +286,7 @@ const ModeloDespiece = () => {
   const [geometryTemplateActionError, setGeometryTemplateActionError] = useState('');
   const [geometryTemplateSaving, setGeometryTemplateSaving] = useState(false);
   const geometryTemplatesLoadVersionRef = useRef(0);
-  const geometryTemplateCreateTargetRef = useRef(null);
+  const geometryTemplateCreateTargetRef = useRef(new Map());
   const geometryTemplateDuplicateTargetsRef = useRef(new Map());
   const [showModuleDetectionSettings, setShowModuleDetectionSettings] = useState(false);
   const [moduleDetectionConfig, setModuleDetectionConfig] = useState(() => normalizeModuleDetectionConfig(DEFAULT_MODULE_DETECTION_CONFIG));
@@ -866,11 +868,22 @@ const ModeloDespiece = () => {
 
   const handleCreateGeometryTemplate = async ({ name, primitive, parameterKey, parameterValue }) => {
     const draftKey = JSON.stringify({ name, primitive, parameterKey, parameterValue });
-    const pendingTarget = geometryTemplateCreateTargetRef.current;
-    const targetId = pendingTarget?.key === draftKey
-      ? pendingTarget.id
-      : createGeometryTemplateId();
-    geometryTemplateCreateTargetRef.current = { key: draftKey, id: targetId };
+    const targetKey = JSON.stringify({ uid: currentUser?.uid || null, draftKey });
+    const pendingTargets = geometryTemplateCreateTargetRef.current;
+    const pendingTarget = pendingTargets.get(targetKey);
+    let targetId;
+    if (pendingTarget) {
+      targetId = pendingTarget.id;
+      pendingTargets.delete(targetKey);
+      pendingTargets.set(targetKey, pendingTarget);
+    } else {
+      targetId = createGeometryTemplateId();
+      pendingTargets.set(targetKey, { id: targetId });
+      while (pendingTargets.size > MAX_PENDING_GEOMETRY_TEMPLATE_CREATES) {
+        const oldestKey = pendingTargets.keys().next().value;
+        pendingTargets.delete(oldestKey);
+      }
+    }
     const record = {
       id: targetId,
       schemaVersion: TEMPLATE_SCHEMA_VERSION,
@@ -884,8 +897,8 @@ const ModeloDespiece = () => {
       ownerId: currentUser?.uid
     };
     const saved = await persistGeometryTemplateChange(record);
-    if (geometryTemplateCreateTargetRef.current?.key === draftKey) {
-      geometryTemplateCreateTargetRef.current = null;
+    if (pendingTargets.get(targetKey)?.id === targetId) {
+      pendingTargets.delete(targetKey);
     }
     return saved;
   };
@@ -924,6 +937,9 @@ const ModeloDespiece = () => {
     const duplicate = duplicateGeometryTemplate(template, target.id, { ownerId: currentUser?.uid });
     const saved = await persistGeometryTemplateChange({ ...duplicate, name: target.name });
     geometryTemplateDuplicateTargetsRef.current.delete(template.id);
+    if (geometryTemplatesAuthUidRef.current === currentUser?.uid) {
+      setGeometryTemplateActionError('');
+    }
     return saved;
   };
 

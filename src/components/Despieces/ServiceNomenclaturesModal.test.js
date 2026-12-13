@@ -33,6 +33,7 @@ const renderModal = (overrides = {}) => {
     templateActionError: '',
     templateSaving: false,
     onClose: jest.fn(),
+    onRetryTemplates: jest.fn(),
     onOpenServiceDictionaryImport: jest.fn(),
     onServiceFormChange: jest.fn(),
     onSubmitService: jest.fn(),
@@ -212,6 +213,13 @@ test('surfaces loading, catalog warning, empty, and persistence failure states',
   expect(screen.getByText(/no hay plantillas privadas/i)).toBeInTheDocument();
   expect(screen.getByText(/1 registro inválido/i)).toBeInTheDocument();
   expect(screen.getByRole('alert')).toHaveTextContent('No se pudo guardar');
+});
+
+test('surfaces an actionable error instead of silently ignoring a missing template retry callback', () => {
+  renderModal({ templatesError: 'No se pudo cargar', onRetryTemplates: undefined });
+
+  expect(screen.queryByRole('button', { name: /reintentar carga de plantillas/i })).not.toBeInTheDocument();
+  expect(screen.getAllByRole('alert').map((alert) => alert.textContent).join(' ')).toMatch(/reintento de carga.*no está disponible/i);
 });
 
 test('keeps the create draft and reports a missing create callback', async () => {

@@ -119,6 +119,23 @@ test('edits with version plus one and duplicates independently with a stable tar
   expect(duplicate.payload).not.toBe(source.payload);
 });
 
+test('clears a duplicate failure alert after a later duplicate succeeds', async () => {
+  const source = template();
+  mockListGeometryTemplates.mockResolvedValue([source]);
+  mockSaveGeometryTemplate
+    .mockRejectedValueOnce(new Error('duplicate temporarily unavailable'))
+    .mockImplementationOnce(async (_uid, record) => record);
+  render(<ModeloDespiece />);
+  await openModal();
+
+  fireEvent.click(screen.getByRole('button', { name: /duplicar curva 1/i }));
+  await waitFor(() => expect(screen.getAllByRole('alert').map((alert) => alert.textContent).join(' ')).toMatch(/duplicate temporarily unavailable/i));
+
+  fireEvent.click(screen.getByRole('button', { name: /duplicar curva 1/i }));
+  await waitFor(() => expect(mockSaveGeometryTemplate).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.queryAllByRole('alert')).toHaveLength(0));
+});
+
 test('does not let a deferred initial list overwrite a successful template creation', async () => {
   let resolveList;
   mockListGeometryTemplates.mockImplementation(() => new Promise((resolve) => {
@@ -176,6 +193,42 @@ test('reuses a pending create target after an ambiguous failure without duplicat
   await waitFor(() => expect(mockSaveGeometryTemplate).toHaveBeenCalledTimes(2));
   expect(mockSaveGeometryTemplate.mock.calls[1][1].id).toBe(firstTargetId);
   expect(screen.getByRole('button', { name: /editar reintento seguro/i })).toBeInTheDocument();
+});
+
+test('reuses each failed draft target independently across an A to B to A retry sequence', async () => {
+  let attempts = 0;
+  mockSaveGeometryTemplate.mockImplementation(async (_uid, record) => {
+    attempts += 1;
+    if (attempts < 3) {
+      const error = new Error(`ambiguous persistence result ${attempts}`);
+      error.code = 'unavailable';
+      throw error;
+    }
+    return record;
+  });
+  render(<ModeloDespiece />);
+  await openModal();
+
+  fireEvent.click(screen.getByRole('button', { name: /crear plantilla/i }));
+  fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'Borrador A' } });
+  fireEvent.change(screen.getByLabelText(/radio en mm/i), { target: { value: '35' } });
+  fireEvent.click(screen.getByRole('button', { name: /guardar nueva plantilla/i }));
+  await waitFor(() => expect(mockSaveGeometryTemplate).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/ambiguous persistence result 1/i));
+
+  fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'Borrador B' } });
+  fireEvent.click(screen.getByRole('button', { name: /guardar nueva plantilla/i }));
+  await waitFor(() => expect(mockSaveGeometryTemplate).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/ambiguous persistence result 2/i));
+
+  fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'Borrador A' } });
+  fireEvent.click(screen.getByRole('button', { name: /guardar nueva plantilla/i }));
+  await waitFor(() => expect(mockSaveGeometryTemplate).toHaveBeenCalledTimes(3));
+
+  const attemptedIds = mockSaveGeometryTemplate.mock.calls.map(([, record]) => record.id);
+  expect(attemptedIds[1]).not.toBe(attemptedIds[0]);
+  expect(attemptedIds[2]).toBe(attemptedIds[0]);
+  expect(screen.getByRole('button', { name: /editar borrador a/i })).toBeInTheDocument();
 });
 
 test('associates and clears an optional template while preserving service metadata and planProfile', async () => {
