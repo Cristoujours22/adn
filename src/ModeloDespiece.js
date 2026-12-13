@@ -283,6 +283,8 @@ const ModeloDespiece = () => {
   const [serviceCounts, setServiceCounts] = useState({});
   const [serviceSelectionAlert, setServiceSelectionAlert] = useState('');
   const { currentUser } = useAuth();
+  const geometryTemplatesAuthUidRef = useRef(currentUser?.uid);
+  geometryTemplatesAuthUidRef.current = currentUser?.uid;
   const [userCargo, setUserCargo] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [findReplaceOpen, setFindReplaceOpen] = useState(false);
@@ -328,6 +330,7 @@ const ModeloDespiece = () => {
       setGeometryTemplatesError('');
       setGeometryTemplatesWarning('');
       setGeometryTemplateActionError('');
+      setGeometryTemplateSaving(false);
       return () => { cancelled = true; };
     }
 
@@ -335,6 +338,8 @@ const ModeloDespiece = () => {
     setGeometryTemplatesLoading(true);
     setGeometryTemplatesError('');
     setGeometryTemplatesWarning('');
+    setGeometryTemplateActionError('');
+    setGeometryTemplateSaving(false);
 
     listGeometryTemplates(uid)
       .then((templates) => {
@@ -815,22 +820,27 @@ const ModeloDespiece = () => {
 
   const persistGeometryTemplateChange = async (record) => {
     const uid = currentUser?.uid;
+    const loadVersion = geometryTemplatesLoadVersionRef.current;
+    const isCurrentSession = () => (
+      geometryTemplatesAuthUidRef.current === uid
+      && geometryTemplatesLoadVersionRef.current === loadVersion
+    );
     if (!uid) throw new Error('Debes estar autenticado para guardar una plantilla privada.');
     setGeometryTemplateSaving(true);
     setGeometryTemplateActionError('');
     try {
       const saved = await saveGeometryTemplate(uid, record);
       const nextRecord = saved || record;
-      setGeometryTemplates((previous) => {
+      if (isCurrentSession()) setGeometryTemplates((previous) => {
         const withoutRecord = previous.filter((template) => template.id !== nextRecord.id);
         return [...withoutRecord, nextRecord];
       });
       return nextRecord;
     } catch (error) {
-      setGeometryTemplateActionError(error.message || 'No se pudo guardar la plantilla.');
+      if (isCurrentSession()) setGeometryTemplateActionError(error.message || 'No se pudo guardar la plantilla.');
       throw error;
     } finally {
-      setGeometryTemplateSaving(false);
+      if (isCurrentSession()) setGeometryTemplateSaving(false);
     }
   };
 
@@ -889,13 +899,20 @@ const ModeloDespiece = () => {
 
   const handleDeleteGeometryTemplate = async (templateId) => {
     const uid = currentUser?.uid;
+    const loadVersion = geometryTemplatesLoadVersionRef.current;
+    const isCurrentSession = () => (
+      geometryTemplatesAuthUidRef.current === uid
+      && geometryTemplatesLoadVersionRef.current === loadVersion
+    );
     if (!uid) throw new Error('Debes estar autenticado para eliminar una plantilla privada.');
     setGeometryTemplateActionError('');
     try {
       await deleteGeometryTemplate(uid, templateId);
-      setGeometryTemplates((previous) => previous.filter((template) => template.id !== templateId));
+      if (isCurrentSession()) {
+        setGeometryTemplates((previous) => previous.filter((template) => template.id !== templateId));
+      }
     } catch (error) {
-      setGeometryTemplateActionError(error.message || 'No se pudo eliminar la plantilla.');
+      if (isCurrentSession()) setGeometryTemplateActionError(error.message || 'No se pudo eliminar la plantilla.');
       throw error;
     }
   };

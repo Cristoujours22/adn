@@ -197,3 +197,45 @@ test('ignores stale library loads and clears templates on logout', async () => {
   rerender(<ModeloDespiece />);
   expect(screen.queryByRole('button', { name: /editar b template/i })).not.toBeInTheDocument();
 });
+
+test('does not apply a deferred save after switching from user A to user B', async () => {
+  let resolveSave;
+  mockSaveGeometryTemplate.mockImplementation((_uid, record) => new Promise((resolve) => {
+    resolveSave = () => resolve(record);
+  }));
+  const { rerender } = render(<ModeloDespiece />);
+  await openModal();
+
+  fireEvent.click(screen.getByRole('button', { name: /crear plantilla/i }));
+  fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'A privada' } });
+  fireEvent.change(screen.getByLabelText(/radio en mm/i), { target: { value: '25' } });
+  fireEvent.click(screen.getByRole('button', { name: /guardar nueva plantilla/i }));
+  await waitFor(() => expect(mockSaveGeometryTemplate).toHaveBeenCalledWith('user-a', expect.any(Object)));
+
+  mockAuthUser = { uid: 'user-b' };
+  rerender(<ModeloDespiece />);
+  await waitFor(() => expect(mockListGeometryTemplates).toHaveBeenCalledWith('user-b'));
+  await act(async () => resolveSave());
+
+  expect(screen.queryByRole('button', { name: /editar a privada/i })).not.toBeInTheDocument();
+  expect(screen.queryByText('A privada')).not.toBeInTheDocument();
+});
+
+test('clears the saving state when logout interrupts a deferred save', async () => {
+  let resolveSave;
+  mockSaveGeometryTemplate.mockImplementation(() => new Promise((resolve) => { resolveSave = resolve; }));
+  const { rerender } = render(<ModeloDespiece />);
+  await openModal();
+  fireEvent.click(screen.getByRole('button', { name: /crear plantilla/i }));
+  fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'A pendiente' } });
+  fireEvent.change(screen.getByLabelText(/radio en mm/i), { target: { value: '25' } });
+  fireEvent.click(screen.getByRole('button', { name: /guardar nueva plantilla/i }));
+  await waitFor(() => expect(screen.getByRole('button', { name: /guardando/i })).toBeDisabled());
+
+  mockAuthUser = null;
+  rerender(<ModeloDespiece />);
+  await waitFor(() => expect(screen.getByRole('button', { name: /guardar nueva plantilla/i })).not.toBeDisabled());
+  await act(async () => resolveSave());
+
+  expect(screen.queryByText('A pendiente')).not.toBeInTheDocument();
+});
