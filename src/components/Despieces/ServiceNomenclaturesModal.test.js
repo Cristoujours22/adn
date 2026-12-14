@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ServiceNomenclaturesModal from './ServiceNomenclaturesModal';
 
@@ -32,6 +32,7 @@ const renderModal = (overrides = {}) => {
     templatesWarning: '',
     templateActionError: '',
     templateSaving: false,
+    templateSessionKey: null,
     onClose: jest.fn(),
     onRetryTemplates: jest.fn(),
     onOpenServiceDictionaryImport: jest.fn(),
@@ -148,7 +149,7 @@ test('creates a service geometry from primitive and exact physical parameter wit
   fireEvent.click(screen.getByRole('button', { name: /crear plantilla/i }));
   fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'CURVA 2' } });
   fireEvent.change(screen.getByLabelText(/primitiva/i), { target: { value: 'rounded-corners' } });
-  fireEvent.change(screen.getByLabelText(/radio en mm/i), { target: { value: '180' } });
+  fireEvent.change(screen.getByLabelText(/radio \(mm\)/i), { target: { value: '180' } });
   fireEvent.click(screen.getByRole('button', { name: /guardar nueva plantilla/i }));
 
   expect(onCreateTemplate).toHaveBeenCalledWith({
@@ -157,6 +158,167 @@ test('creates a service geometry from primitive and exact physical parameter wit
     parameterKey: 'radiusMm',
     parameterValue: 180
   });
+});
+
+test('integrates the visual editor with the existing create callback and service association', async () => {
+  const createdTemplate = {
+    ...template,
+    id: 'created-template',
+    name: 'CURVA VISUAL'
+  };
+  const onCreateTemplate = jest.fn().mockResolvedValue(createdTemplate);
+  const onServiceFormChange = jest.fn();
+  const { rerender, props } = renderModal({ onCreateTemplate, onServiceFormChange });
+
+  fireEvent.click(screen.getByRole('button', { name: /crear plantilla/i }));
+  expect(screen.getByTestId('cad-geometry-template-editor')).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'CURVA VISUAL' } });
+  fireEvent.change(screen.getByLabelText(/tipo de geometría.*primitiva/i), { target: { value: 'rounded-corners' } });
+  fireEvent.change(screen.getByLabelText(/radio \(mm\)/i), { target: { value: '180' } });
+  fireEvent.click(screen.getByRole('button', { name: /guardar nueva plantilla/i }));
+
+  await waitFor(() => expect(onCreateTemplate).toHaveBeenCalledWith({
+    name: 'CURVA VISUAL',
+    primitive: 'rounded-corners',
+    parameterKey: 'radiusMm',
+    parameterValue: 180
+  }));
+  await waitFor(() => expect(screen.queryByTestId('cad-geometry-template-editor')).not.toBeInTheDocument());
+
+  rerender(<ServiceNomenclaturesModal {...props} templates={[createdTemplate]} />);
+  fireEvent.click(screen.getByRole('button', { name: /usar curva visual/i }));
+  expect(onServiceFormChange).toHaveBeenCalledWith('geometryTemplateId', 'created-template');
+});
+
+test('closes only the visual editor on cancel or Escape and preserves the service draft', () => {
+  const onClose = jest.fn();
+  const onCreateTemplate = jest.fn();
+  const onServiceFormChange = jest.fn();
+  renderModal({
+    onClose,
+    onCreateTemplate,
+    onServiceFormChange,
+    serviceForm: {
+      nombre: 'Servicio actual',
+      nomenclatura: 'ACT',
+      aliases: '',
+      tipoCobro: 'unidad',
+      geometryTemplateId: 'curve-1'
+    },
+    templates: [template]
+  });
+
+  fireEvent.click(screen.getByRole('button', { name: /crear plantilla/i }));
+  fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'Borrador visual' } });
+  fireEvent.keyDown(document, { key: 'Escape' });
+
+  expect(screen.queryByTestId('cad-geometry-template-editor')).not.toBeInTheDocument();
+  expect(screen.getByLabelText(/geometría asociada/i)).toHaveValue('curve-1');
+  expect(onClose).not.toHaveBeenCalled();
+  expect(onCreateTemplate).not.toHaveBeenCalled();
+  expect(onServiceFormChange).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole('button', { name: /crear plantilla/i }));
+  fireEvent.click(screen.getByRole('button', { name: /cancelar plantilla/i }));
+  expect(screen.queryByTestId('cad-geometry-template-editor')).not.toBeInTheDocument();
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+test('waits for async template saves and prevents duplicate submits', async () => {
+  let resolveCreate;
+  const onCreateTemplate = jest.fn(() => new Promise((resolve) => { resolveCreate = resolve; }));
+  renderModal({ onCreateTemplate });
+
+  fireEvent.click(screen.getByRole('button', { name: /crear plantilla/i }));
+  expect(screen.getByTestId('cad-geometry-template-editor')).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'Guardado pendiente' } });
+  fireEvent.change(screen.getByLabelText(/radio \(mm\)/i), { target: { value: '25' } });
+  const saveButton = screen.getByRole('button', { name: /guardar nueva plantilla/i });
+  fireEvent.click(saveButton);
+  await waitFor(() => expect(onCreateTemplate).toHaveBeenCalledTimes(1));
+  expect(saveButton).toBeDisabled();
+  fireEvent.click(saveButton);
+  expect(onCreateTemplate).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText(/nombre de la plantilla/i)).toHaveValue('Guardado pendiente');
+
+  await act(async () => resolveCreate(template));
+  await waitFor(() => expect(screen.queryByTestId('cad-geometry-template-editor')).not.toBeInTheDocument());
+});
+
+test('keeps B pending and its visual draft when A resolves after a session change', async () => {
+  let resolveA;
+  const onCreateTemplate = jest.fn(() => new Promise((resolve) => {
+    if (onCreateTemplate.mock.calls.length === 1) resolveA = () => resolve(template);
+  }));
+  const { rerender, props } = renderModal({ templateSessionKey: 'user-a', onCreateTemplate });
+
+  fireEvent.click(screen.getByRole('button', { name: /crear plantilla/i }));
+  fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'A pendiente' } });
+  fireEvent.change(screen.getByLabelText(/radio \(mm\)/i), { target: { value: '25' } });
+  fireEvent.click(screen.getByRole('button', { name: /guardar nueva plantilla/i }));
+  await waitFor(() => expect(onCreateTemplate).toHaveBeenCalledTimes(1));
+
+  rerender(<ServiceNomenclaturesModal {...props} templateSessionKey="user-b" />);
+  await waitFor(() => expect(screen.getByRole('button', { name: /guardar nueva plantilla/i })).not.toBeDisabled());
+  fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'B pendiente' } });
+  fireEvent.click(screen.getByRole('button', { name: /guardar nueva plantilla/i }));
+  await waitFor(() => expect(onCreateTemplate).toHaveBeenCalledTimes(2));
+  expect(screen.getByLabelText(/nombre de la plantilla/i)).toHaveValue('B pendiente');
+  expect(screen.getByRole('button', { name: /guardando/i })).toBeDisabled();
+
+  await act(async () => resolveA());
+
+  expect(screen.getByTestId('cad-geometry-template-editor')).toBeInTheDocument();
+  expect(screen.getByLabelText(/nombre de la plantilla/i)).toHaveValue('B pendiente');
+  expect(screen.getByRole('button', { name: /guardando/i })).toBeDisabled();
+  expect(screen.queryByText('A failed')).not.toBeInTheDocument();
+});
+
+test('keeps B pending and its visual draft when A rejects after a session change', async () => {
+  let rejectA;
+  const onCreateTemplate = jest.fn(() => new Promise((resolve, reject) => {
+    if (onCreateTemplate.mock.calls.length === 1) rejectA = () => reject(new Error('A failed'));
+  }));
+  const { rerender, props } = renderModal({ templateSessionKey: 'user-a', onCreateTemplate });
+
+  fireEvent.click(screen.getByRole('button', { name: /crear plantilla/i }));
+  fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'A pendiente' } });
+  fireEvent.change(screen.getByLabelText(/radio \(mm\)/i), { target: { value: '25' } });
+  fireEvent.click(screen.getByRole('button', { name: /guardar nueva plantilla/i }));
+  await waitFor(() => expect(onCreateTemplate).toHaveBeenCalledTimes(1));
+
+  rerender(<ServiceNomenclaturesModal {...props} templateSessionKey="user-b" />);
+  await waitFor(() => expect(screen.getByRole('button', { name: /guardar nueva plantilla/i })).not.toBeDisabled());
+  fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'B pendiente' } });
+  fireEvent.click(screen.getByRole('button', { name: /guardar nueva plantilla/i }));
+  await waitFor(() => expect(onCreateTemplate).toHaveBeenCalledTimes(2));
+  expect(screen.getByLabelText(/nombre de la plantilla/i)).toHaveValue('B pendiente');
+  expect(screen.getByRole('button', { name: /guardando/i })).toBeDisabled();
+
+  await act(async () => rejectA());
+
+  expect(screen.getByTestId('cad-geometry-template-editor')).toBeInTheDocument();
+  expect(screen.getByLabelText(/nombre de la plantilla/i)).toHaveValue('B pendiente');
+  expect(screen.getByRole('button', { name: /guardando/i })).toBeDisabled();
+  expect(screen.queryByText('A failed')).not.toBeInTheDocument();
+});
+
+test('preserves a failed visual editor draft for retry', async () => {
+  const onCreateTemplate = jest.fn()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(template);
+  renderModal({ onCreateTemplate });
+
+  fireEvent.click(screen.getByRole('button', { name: /crear plantilla/i }));
+  fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'Reintentar visual' } });
+  fireEvent.change(screen.getByLabelText(/radio \(mm\)/i), { target: { value: '30' } });
+  fireEvent.click(screen.getByRole('button', { name: /guardar nueva plantilla/i }));
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('offline'));
+  expect(screen.getByTestId('cad-geometry-template-editor')).toBeInTheDocument();
+  expect(screen.getByLabelText(/nombre de la plantilla/i)).toHaveValue('Reintentar visual');
+  fireEvent.click(screen.getByRole('button', { name: /guardar nueva plantilla/i }));
+  await waitFor(() => expect(onCreateTemplate).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.queryByTestId('cad-geometry-template-editor')).not.toBeInTheDocument());
 });
 
 test('supports edit, duplicate, select, clear, and confirmed delete actions', () => {
@@ -181,7 +343,7 @@ test('supports edit, duplicate, select, clear, and confirmed delete actions', ()
 
   fireEvent.click(screen.getByRole('button', { name: /editar curva 1/i }));
   fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'CURVA 1 EDITADA' } });
-  fireEvent.change(screen.getByLabelText(/radio en mm/i), { target: { value: '140' } });
+  fireEvent.change(screen.getByLabelText(/radio \(mm\)/i), { target: { value: '140' } });
   fireEvent.click(screen.getByRole('button', { name: /guardar cambios de plantilla/i }));
   expect(onSaveTemplate).toHaveBeenCalledWith(template, {
     name: 'CURVA 1 EDITADA',
@@ -227,7 +389,7 @@ test('keeps the create draft and reports a missing create callback', async () =>
 
   fireEvent.click(screen.getByRole('button', { name: /crear plantilla/i }));
   fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'Borrador sin callback' } });
-  fireEvent.change(screen.getByLabelText(/radio en mm/i), { target: { value: '20' } });
+  fireEvent.change(screen.getByLabelText(/radio \(mm\)/i), { target: { value: '20' } });
   fireEvent.click(screen.getByRole('button', { name: /guardar nueva plantilla/i }));
 
   await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/operación de creación no está disponible/i));

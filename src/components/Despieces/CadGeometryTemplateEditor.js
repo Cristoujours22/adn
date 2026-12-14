@@ -27,6 +27,12 @@ const parameterLabelFor = (key) => ({
   sizeMm: 'Tamaño (mm)'
 }[key] || 'Medida (mm)');
 
+const legacyParameterLabelFor = (key) => ({
+  radiusMm: 'Radio en mm',
+  diameterMm: 'Diámetro en mm',
+  sizeMm: 'Tamaño en mm'
+}[key] || 'Medida en mm');
+
 const isSupportedPrimitive = (primitive) => SERVICE_GEOMETRY_PRIMITIVES.includes(primitive);
 
 const getSource = (props) => (
@@ -52,7 +58,7 @@ const readInitialState = (source) => {
     ? record.payload.parameters
     : {};
   const parameterKey = primitive === 'circle'
-    ? (sourceParameters.radiusMm !== undefined ? 'radiusMm' : 'diameterMm')
+    ? (source === null || sourceParameters.radiusMm !== undefined ? 'radiusMm' : 'diameterMm')
     : parameterKeyFor(primitive);
   const sourceValue = sourceParameters[parameterKey];
 
@@ -186,10 +192,10 @@ const CadGeometryTemplateEditor = (props) => {
               <h3 id={`${editorId}-details`}>Identifica la plantilla</h3>
               <label className={styles.field} htmlFor={`${editorId}-name`}>
                 <span>Nombre de la plantilla</span>
-                <input id={`${editorId}-name`} type="text" value={editor.form.name} onChange={(event) => updateForm('name', event.target.value)} autoComplete="off" />
+                <input id={`${editorId}-name`} type="text" value={editor.form.name} onChange={(event) => updateForm('name', event.target.value)} autoComplete="off" autoFocus={source === null} />
               </label>
               <label className={styles.field} htmlFor={`${editorId}-primitive`}>
-                <span>Tipo de geometría</span>
+                <span>Tipo de geometría (Primitiva)</span>
                 <select id={`${editorId}-primitive`} value={editor.form.primitive} onChange={(event) => changePrimitive(event.target.value)}>
                   {SERVICE_GEOMETRY_PRIMITIVES.map((primitive) => <option value={primitive} key={primitive}>{PRIMITIVE_LABELS[primitive]}</option>)}
                 </select>
@@ -201,7 +207,7 @@ const CadGeometryTemplateEditor = (props) => {
               <h3 id={`${editorId}-parameters`}>Parámetros físicos</h3>
               {editor.form.primitive === 'circle' && (
                 <label className={styles.field} htmlFor={`${editorId}-circle-key`}>
-                  <span>Semántica del círculo</span>
+                  <span>Semántica del círculo · Medida física</span>
                   <select id={`${editorId}-circle-key`} value={editor.form.parameterKey} onChange={(event) => changeCircleParameter(event.target.value)}>
                     <option value="radiusMm">Radio</option>
                     <option value="diameterMm">Diámetro</option>
@@ -209,8 +215,17 @@ const CadGeometryTemplateEditor = (props) => {
                 </label>
               )}
               <label className={styles.field} htmlFor={`${editorId}-value`}>
-                <span>{parameterLabelFor(editor.form.parameterKey)}</span>
-                <input id={`${editorId}-value`} type="number" min="0.001" step="any" value={editor.form.parameterValue} onChange={(event) => updateForm('parameterValue', event.target.value)} inputMode="decimal" />
+                <span>{parameterLabelFor(editor.form.parameterKey)} · {legacyParameterLabelFor(editor.form.parameterKey)}</span>
+                <input
+                  id={`${editorId}-value`}
+                  type="number"
+                  min="0.001"
+                  step="any"
+                  value={editor.form.parameterValue}
+                  onChange={(event) => updateForm('parameterValue', event.target.value)}
+                  inputMode="decimal"
+                  aria-label={`${parameterLabelFor(editor.form.parameterKey)} · ${legacyParameterLabelFor(editor.form.parameterKey)}`}
+                />
               </label>
             </section>
           </div>
@@ -240,11 +255,14 @@ const CadGeometryTemplateEditor = (props) => {
           {validation.errors.length ? (
             <div className={styles.error} role="alert"><strong>No se puede guardar todavía.</strong><ul>{validation.errors.map((error) => <li key={error}>{error}</li>)}</ul></div>
           ) : <p className={styles.valid} role="status">✓ Datos completos. La plantilla cumple el esquema canónico.</p>}
+          {props.errorMessage && <p className={styles.error} role="alert">{props.errorMessage}</p>}
         </section>
 
         <footer className={styles.actions}>
-          <button className={styles.cancel} type="button" onClick={props.onCancel}>Cancelar</button>
-          <button className={styles.save} type="submit" disabled={!validation.canonical}>Guardar plantilla</button>
+          <button className={styles.cancel} type="button" onClick={props.onCancel}>{props.cancelLabel || 'Cancelar'}</button>
+          <button className={styles.save} type="submit" disabled={!validation.canonical || props.saving}>
+            {props.saving ? (props.savingLabel || 'Guardando…') : (props.saveLabel || 'Guardar plantilla')}
+          </button>
         </footer>
       </form>
     </section>

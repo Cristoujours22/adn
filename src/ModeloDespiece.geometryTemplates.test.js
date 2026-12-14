@@ -334,6 +334,80 @@ test('does not apply a deferred save after switching from user A to user B', asy
   expect(screen.queryByText('A privada')).not.toBeInTheDocument();
 });
 
+test('keeps B editor state and pending save when A resolves after an auth switch', async () => {
+  let resolveA;
+  mockSaveGeometryTemplate.mockImplementation((uid, record) => {
+    if (uid === 'user-a') {
+      return new Promise((resolve) => {
+        resolveA = () => resolve(record);
+      });
+    }
+    return new Promise(() => {});
+  });
+  const { rerender } = render(<ModeloDespiece />);
+  await openModal();
+
+  fireEvent.click(screen.getByRole('button', { name: /crear plantilla/i }));
+  fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'A pendiente' } });
+  fireEvent.change(screen.getByLabelText(/radio \(mm\)/i), { target: { value: '25' } });
+  fireEvent.click(screen.getByRole('button', { name: /guardar nueva plantilla/i }));
+  await waitFor(() => expect(mockSaveGeometryTemplate).toHaveBeenCalledWith('user-a', expect.any(Object)));
+
+  mockAuthUser = { uid: 'user-b' };
+  rerender(<ModeloDespiece />);
+  await waitFor(() => expect(mockListGeometryTemplates).toHaveBeenCalledWith('user-b'));
+  await waitFor(() => expect(screen.getByRole('button', { name: /guardar nueva plantilla/i })).not.toBeDisabled());
+  fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'B pendiente' } });
+  fireEvent.click(screen.getByRole('button', { name: /guardar nueva plantilla/i }));
+  await waitFor(() => expect(mockSaveGeometryTemplate).toHaveBeenCalledTimes(2));
+  expect(mockSaveGeometryTemplate.mock.calls[1][0]).toBe('user-b');
+  expect(screen.getByRole('button', { name: /guardando/i })).toBeDisabled();
+
+  await act(async () => resolveA());
+
+  expect(screen.getByTestId('cad-geometry-template-editor')).toBeInTheDocument();
+  expect(screen.getByLabelText(/nombre de la plantilla/i)).toHaveValue('B pendiente');
+  expect(screen.getByRole('button', { name: /guardando/i })).toBeDisabled();
+  expect(screen.queryByText(/A pendiente/)).not.toBeInTheDocument();
+});
+
+test('keeps B editor state and pending save when A rejects after an auth switch', async () => {
+  let rejectA;
+  mockSaveGeometryTemplate.mockImplementation((uid) => {
+    if (uid === 'user-a') {
+      return new Promise((_, reject) => {
+        rejectA = () => reject(new Error('A failed'));
+      });
+    }
+    return new Promise(() => {});
+  });
+  const { rerender } = render(<ModeloDespiece />);
+  await openModal();
+
+  fireEvent.click(screen.getByRole('button', { name: /crear plantilla/i }));
+  fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'A pendiente' } });
+  fireEvent.change(screen.getByLabelText(/radio \(mm\)/i), { target: { value: '25' } });
+  fireEvent.click(screen.getByRole('button', { name: /guardar nueva plantilla/i }));
+  await waitFor(() => expect(mockSaveGeometryTemplate).toHaveBeenCalledWith('user-a', expect.any(Object)));
+
+  mockAuthUser = { uid: 'user-b' };
+  rerender(<ModeloDespiece />);
+  await waitFor(() => expect(mockListGeometryTemplates).toHaveBeenCalledWith('user-b'));
+  await waitFor(() => expect(screen.getByRole('button', { name: /guardar nueva plantilla/i })).not.toBeDisabled());
+  fireEvent.change(screen.getByLabelText(/nombre de la plantilla/i), { target: { value: 'B pendiente' } });
+  fireEvent.click(screen.getByRole('button', { name: /guardar nueva plantilla/i }));
+  await waitFor(() => expect(mockSaveGeometryTemplate).toHaveBeenCalledTimes(2));
+  expect(mockSaveGeometryTemplate.mock.calls[1][0]).toBe('user-b');
+  expect(screen.getByRole('button', { name: /guardando/i })).toBeDisabled();
+
+  await act(async () => rejectA());
+
+  expect(screen.getByTestId('cad-geometry-template-editor')).toBeInTheDocument();
+  expect(screen.getByLabelText(/nombre de la plantilla/i)).toHaveValue('B pendiente');
+  expect(screen.getByRole('button', { name: /guardando/i })).toBeDisabled();
+  expect(screen.queryByText('A failed')).not.toBeInTheDocument();
+});
+
 test('clears the saving state when logout interrupts a deferred save', async () => {
   let resolveSave;
   mockSaveGeometryTemplate.mockImplementation(() => new Promise((resolve) => { resolveSave = resolve; }));
