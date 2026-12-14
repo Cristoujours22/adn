@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { renderGeometryTemplate } from '../../utils/geometryTemplateRendering';
 import styles from './GeometryTemplatePreview.module.css';
 
@@ -11,6 +11,12 @@ const activateFromKeyboard = (event, callback, id) => {
 };
 
 const getClassName = (...names) => names.filter(Boolean).join(' ');
+
+const combineCallbacks = (...callbacks) => {
+  const uniqueCallbacks = [...new Set(callbacks.filter((callback) => typeof callback === 'function'))];
+  if (!uniqueCallbacks.length) return null;
+  return (id) => uniqueCallbacks.forEach((callback) => callback(id));
+};
 
 const GeometryTemplatePreview = ({
   template,
@@ -33,6 +39,7 @@ const GeometryTemplatePreview = ({
   onHandleFocus,
   onHandleBlur
 }) => {
+  const instanceId = safeId(useId());
   const result = renderGeometryTemplate(template, {
     widthMm: physicalWidthMm ?? widthMm,
     heightMm: physicalHeightMm ?? heightMm,
@@ -40,12 +47,11 @@ const GeometryTemplatePreview = ({
   });
 
   if (!result.ok) {
-    const message = result.status === 'unsupported'
-      ? 'Geometría inválida o no soportada.'
-      : 'Geometría inválida o no soportada.';
+    const unsupported = result.status === 'unsupported';
+    const message = unsupported ? 'Geometría no soportada.' : 'Geometría inválida.';
     return (
       <div
-        aria-label="Vista previa de geometría inválida"
+        aria-label={unsupported ? 'Vista previa de geometría no soportada' : 'Vista previa de geometría inválida'}
         className={getClassName(styles.emptyState, className)}
         data-status={result.status}
         role="status"
@@ -57,13 +63,14 @@ const GeometryTemplatePreview = ({
   }
 
   const templateLabel = template?.name || template?.id || 'geometría';
-  const idPrefix = `geometry-template-preview-${safeId(template?.id)}`;
+  const idPrefix = `geometry-template-preview-${safeId(template?.id)}-${instanceId}`;
   const titleId = `${idPrefix}-title`;
   const descriptionId = `${idPrefix}-description`;
-  const segmentCallback = onSegmentSelect || onSegmentClick;
-  const handleCallback = onHandleSelect || onHandleClick;
+  const segmentCallback = combineCallbacks(onSegmentSelect, onSegmentClick);
+  const handleCallback = combineCallbacks(onHandleSelect, onHandleClick);
   const segmentsInteractive = Boolean(segmentCallback);
   const handlesInteractive = Boolean(handleCallback);
+  const interactive = segmentsInteractive || handlesInteractive;
   const hitStrokeWidth = 44;
 
   const renderSegment = (segment) => {
@@ -177,7 +184,7 @@ const GeometryTemplatePreview = ({
       data-template-kind={result.kind}
       height="auto"
       preserveAspectRatio="xMidYMid meet"
-      role="img"
+      role={interactive ? 'group' : 'img'}
       viewBox={result.viewBox}
       width="100%"
     >

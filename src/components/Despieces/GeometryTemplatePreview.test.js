@@ -48,6 +48,21 @@ describe('GeometryTemplatePreview', () => {
     expect(svg.querySelectorAll('[data-segment-id]')).toHaveLength(6);
   });
 
+  test('uses an accessible group instead of an atomic image when controls are interactive', () => {
+    render(
+      <GeometryTemplatePreview
+        template={pieceTemplate}
+        widthMm={2400}
+        heightMm={1800}
+        onSegmentSelect={jest.fn()}
+      />
+    );
+
+    expect(screen.getByRole('group', { name: /vista previa.*pieza l/i })).toBeInTheDocument();
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /segmento top/i })).toBeInTheDocument();
+  });
+
   test('makes segments keyboard and pointer accessible only when a callback is supplied', () => {
     const onSegmentSelect = jest.fn();
     render(
@@ -69,6 +84,37 @@ describe('GeometryTemplatePreview', () => {
 
     expect(onSegmentSelect).toHaveBeenCalledTimes(3);
     expect(onSegmentSelect).toHaveBeenLastCalledWith('top');
+  });
+
+  test('invokes both segment callback aliases and deduplicates identical references', () => {
+    const onSegmentSelect = jest.fn();
+    const onSegmentClick = jest.fn();
+    const { rerender } = render(
+      <GeometryTemplatePreview
+        template={pieceTemplate}
+        widthMm={2400}
+        heightMm={1800}
+        onSegmentSelect={onSegmentSelect}
+        onSegmentClick={onSegmentClick}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /segmento top/i }));
+    expect(onSegmentSelect).toHaveBeenCalledTimes(1);
+    expect(onSegmentClick).toHaveBeenCalledTimes(1);
+
+    const sameCallback = jest.fn();
+    rerender(
+      <GeometryTemplatePreview
+        template={pieceTemplate}
+        widthMm={2400}
+        heightMm={1800}
+        onSegmentSelect={sameCallback}
+        onSegmentClick={sameCallback}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /segmento top/i }));
+    expect(sameCallback).toHaveBeenCalledTimes(1);
   });
 
   test('does not expose keyboard controls when interaction callbacks are absent', () => {
@@ -145,8 +191,8 @@ describe('GeometryTemplatePreview', () => {
     expect(onHandleSelect).toHaveBeenCalledWith('p-3');
   });
 
-  test('shows a clear invalid or unsupported empty state', () => {
-    render(
+  test('distinguishes invalid and unsupported empty states', () => {
+    const { rerender } = render(
       <GeometryTemplatePreview
         template={{ kind: 'unsupported', name: 'Desconocida' }}
         widthMm={1000}
@@ -154,7 +200,46 @@ describe('GeometryTemplatePreview', () => {
       />
     );
 
-    expect(screen.getByRole('status')).toHaveTextContent(/geometría inválida o no soportada/i);
+    expect(screen.getByRole('status')).toHaveTextContent(/geometría no soportada/i);
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
+
+    rerender(
+      <GeometryTemplatePreview
+        template={{ kind: 'piece-contour', name: 'Rota', payload: {} }}
+        widthMm={1000}
+        heightMm={800}
+      />
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent(/geometría inválida/i);
+    expect(screen.getByRole('status')).not.toHaveTextContent(/no soportada/i);
+  });
+
+  test('uses instance-unique title and description ids for colliding template ids', () => {
+    render(
+      <>
+        <GeometryTemplatePreview
+          template={{ ...pieceTemplate, id: 'pieza:a' }}
+          widthMm={2400}
+          heightMm={1800}
+        />
+        <GeometryTemplatePreview
+          template={{ ...pieceTemplate, id: 'pieza-a' }}
+          widthMm={2400}
+          heightMm={1800}
+        />
+      </>
+    );
+
+    const previews = screen.getAllByRole('img');
+    const titleIds = previews.map((preview) => preview.querySelector('title').id);
+    const descriptionIds = previews.map((preview) => preview.querySelector('desc').id);
+
+    expect(new Set(titleIds).size).toBe(2);
+    expect(new Set(descriptionIds).size).toBe(2);
+    previews.forEach((preview, index) => {
+      expect(preview).toHaveAttribute('aria-labelledby', titleIds[index]);
+      expect(preview).toHaveAttribute('aria-describedby', descriptionIds[index]);
+    });
   });
 });

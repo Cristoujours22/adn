@@ -1,4 +1,7 @@
-import { renderGeometryTemplate } from './geometryTemplateRendering';
+import {
+  DEFAULT_VIEWPORT,
+  renderGeometryTemplate
+} from './geometryTemplateRendering';
 
 const makePieceTemplate = () => ({
   id: 'piece-l',
@@ -132,5 +135,79 @@ describe('renderGeometryTemplate', () => {
     expect(renderGeometryTemplate(makePieceTemplate(), { widthMm: 0, heightMm: 100 })).toEqual(
       expect.objectContaining({ ok: false, status: 'invalid' })
     );
+  });
+
+  test('rejects malformed contour topology before exposing a path or segments', () => {
+    const malformedTemplates = [
+      ['duplicate point ids', (template) => {
+        template.payload.points[1].id = template.payload.points[0].id;
+      }],
+      ['duplicate segment ids', (template) => {
+        template.payload.segments[1].id = template.payload.segments[0].id;
+      }],
+      ['missing ordered segment', (template) => {
+        template.payload.segments.pop();
+      }],
+      ['disconnected segment endpoints', (template) => {
+        template.payload.segments[1].startPointId = 'p-1';
+      }],
+      ['unsupported segment kind', (template) => {
+        template.payload.segments[0].kind = 'arc';
+      }]
+    ];
+
+    malformedTemplates.forEach(([, mutate]) => {
+      const template = makePieceTemplate();
+      mutate(template);
+      const result = renderGeometryTemplate(template, { widthMm: 2400, heightMm: 1800 });
+
+      expect(result).toEqual(expect.objectContaining({
+        ok: false,
+        status: 'invalid',
+        path: null,
+        points: [],
+        segments: [],
+        geometry: null
+      }));
+    });
+  });
+
+  test('supports default viewport and legacy positional dimensions with exact scaling', () => {
+    const defaultViewportResult = renderGeometryTemplate(makeServiceTemplate('circle', { radiusMm: 100 }), {
+      widthMm: 600,
+      heightMm: 400
+    });
+    const legacy = renderGeometryTemplate(makePieceTemplate(), 1000, 500, { width: 300, height: 200 });
+
+    expect(defaultViewportResult.viewport).toEqual(DEFAULT_VIEWPORT);
+    expect(legacy).toEqual(expect.objectContaining({
+      ok: true,
+      viewBox: '0 0 300 200',
+      scale: 0.3
+    }));
+    expect(legacy.points[1]).toEqual(expect.objectContaining({ x: 300, y: 25, xMm: 1000, yMm: 0 }));
+    expect(legacy.points[4]).toEqual(expect.objectContaining({ x: 150, y: 175, xMm: 500, yMm: 500 }));
+  });
+
+  test('supports physical dimension aliases and a positional viewport', () => {
+    const result = renderGeometryTemplate(
+      makePieceTemplate(),
+      { physicalWidthMm: 1000, physicalHeightMm: 500 },
+      { width: 400, height: 200 }
+    );
+
+    expect(result).toEqual(expect.objectContaining({ ok: true, viewBox: '0 0 400 200', scale: 0.4 }));
+    expect(result.points[2]).toEqual(expect.objectContaining({ x: 400, y: 100, xMm: 1000, yMm: 250 }));
+  });
+
+  test('explicit options viewport wins deterministically over a positional viewport', () => {
+    const result = renderGeometryTemplate(
+      makePieceTemplate(),
+      { widthMm: 1000, heightMm: 500, viewport: { width: 600, height: 300 } },
+      { width: 300, height: 150 }
+    );
+
+    expect(result).toEqual(expect.objectContaining({ ok: true, viewBox: '0 0 600 300', scale: 0.6 }));
+    expect(result.points[1]).toEqual(expect.objectContaining({ x: 600, y: 0 }));
   });
 });

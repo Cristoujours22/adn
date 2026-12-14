@@ -1,6 +1,7 @@
-const DEFAULT_VIEWPORT = Object.freeze({ width: 520, height: 400 });
+export const DEFAULT_VIEWPORT = Object.freeze({ width: 520, height: 400 });
 const SUPPORTED_KINDS = new Set(['piece-contour', 'service-geometry']);
 const SUPPORTED_SERVICE_PRIMITIVES = new Set(['circle', 'rounded-corners', 'chamfer']);
+const SUPPORTED_CONTOUR_SEGMENT_KINDS = new Set(['line']);
 
 const finitePositive = (value) => typeof value === 'number' && Number.isFinite(value) && value > 0;
 
@@ -16,6 +17,7 @@ const invalidResult = (status, reason) => ({
   status,
   reason,
   geometry: null,
+  path: null,
   points: [],
   segments: []
 });
@@ -29,20 +31,22 @@ const normalizeViewport = (viewport) => {
   return { width: round(width), height: round(height) };
 };
 
-const normalizeOptions = (options, legacyHeightMm, legacyViewport) => {
-  if (typeof options === 'number') {
+const normalizeRenderOptions = (dimensionsOrOptions, heightOrViewport, legacyViewport) => {
+  if (typeof dimensionsOrOptions === 'number') {
     return {
-      widthMm: options,
-      heightMm: legacyHeightMm,
+      widthMm: dimensionsOrOptions,
+      heightMm: heightOrViewport,
       viewport: legacyViewport
     };
   }
-  if (options && typeof options === 'object') {
-    return options.viewport || !legacyHeightMm || typeof legacyHeightMm !== 'object'
-      ? options
-      : { ...options, viewport: legacyHeightMm };
+  if (!dimensionsOrOptions || typeof dimensionsOrOptions !== 'object' || Array.isArray(dimensionsOrOptions)) {
+    return null;
   }
-  return {};
+  return {
+    widthMm: dimensionsOrOptions.widthMm ?? dimensionsOrOptions.physicalWidthMm,
+    heightMm: dimensionsOrOptions.heightMm ?? dimensionsOrOptions.physicalHeightMm,
+    viewport: dimensionsOrOptions.viewport === undefined ? heightOrViewport : dimensionsOrOptions.viewport
+  };
 };
 
 const createFrame = (widthMm, heightMm, viewport) => {
@@ -66,19 +70,52 @@ const contourPath = (points) => (
   `M ${format(points[0].x)} ${format(points[0].y)} ${points.slice(1).map((point) => `L ${format(point.x)} ${format(point.y)}`).join(' ')} Z`
 );
 
-const getPhysicalDimensions = (options) => ({
-  widthMm: Number(options.widthMm ?? options.physicalWidthMm ?? options.width),
-  heightMm: Number(options.heightMm ?? options.physicalHeightMm ?? options.height)
-});
+const finiteRatio = (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
+
+const validateContourTopology = (payload) => {
+  if (!payload || payload.closed !== true || !Array.isArray(payload.points) || !Array.isArray(payload.segments)) {
+    return 'The piece contour payload is incomplete.';
+  }
+  if (payload.points.length < 3 || payload.segments.length !== payload.points.length) {
+    return 'The piece contour must have one segment for every ordered point.';
+  }
+
+  const pointIds = new Set();
+  for (const point of payload.points) {
+    if (!point || typeof point.id !== 'string' || !finiteRatio(point.xRatio) || !finiteRatio(point.yRatio)) {
+      return 'The piece contour contains an invalid point.';
+    }
+    if (pointIds.has(point.id)) return 'The piece contour point ids must be unique.';
+    pointIds.add(point.id);
+  }
+
+  const segmentIds = new Set();
+  for (let index = 0; index < payload.segments.length; index += 1) {
+    const segment = payload.segments[index];
+    if (!segment || typeof segment.id !== 'string') {
+      return 'The piece contour contains an invalid segment.';
+    }
+    if (segmentIds.has(segment.id)) return 'The piece contour segment ids must be unique.';
+    segmentIds.add(segment.id);
+
+    const expectedStartPointId = payload.points[index].id;
+    const expectedEndPointId = payload.points[(index + 1) % payload.points.length].id;
+    if (segment.startPointId !== expectedStartPointId || segment.endPointId !== expectedEndPointId) {
+      return 'The piece contour segments must follow the ordered closed point list.';
+    }
+    const kind = segment.kind === undefined ? 'line' : segment.kind;
+    if (!SUPPORTED_CONTOUR_SEGMENT_KINDS.has(kind)) {
+      return 'The piece contour segment kind is not supported.';
+    }
+  }
+
+  return null;
+};
 
 const renderPieceContour = (template, frame, widthMm, heightMm, viewport) => {
   const payload = template?.payload;
-  if (!payload || payload.closed !== true || !Array.isArray(payload.points) || !Array.isArray(payload.segments)) {
-    return invalidResult('invalid', 'The piece contour payload is incomplete.');
-  }
-  if (payload.points.length < 3 || payload.segments.length !== payload.points.length) {
-    return invalidResult('invalid', 'The piece contour must have one segment for every ordered point.');
-  }
+  const topologyError = validateContourTopology(payload);
+  if (topologyError) return invalidResult('invalid', topologyError);
 
   const pointMap = new Map();
   const points = payload.points.map((point, index) => {
@@ -115,7 +152,7 @@ const renderPieceContour = (template, frame, widthMm, heightMm, viewport) => {
       id: segment.id,
       label,
       ariaLabel: label,
-      kind: segment.kind || 'line',
+      kind: segment.kind === undefined ? 'line' : segment.kind,
       index,
       startPointId: start.id,
       endPointId: end.id,
@@ -152,8 +189,6 @@ const renderPieceContour = (template, frame, widthMm, heightMm, viewport) => {
     }
   };
 };
-
-const finiteRatio = (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
 
 const createRoundedPath = (frame, radius) => {
   const { x, y, width, height, right, bottom } = frame;
@@ -294,14 +329,23 @@ const renderServiceGeometry = (template, frame, widthMm, heightMm, viewport) => 
 };
 
 /**
- * Creates a deterministic, SVG-ready render model from an already canonical template.
- * It intentionally does not validate or normalize persisted template data.
+ * Creates a deterministic, SVG-ready render model from a template.
+ * Supported calls are `(template, { widthMm, heightMm, viewport })`,
+ * `(template, widthMm, heightMm, viewport)`, and `(template, { widthMm, heightMm }, viewport)`;
+ * physicalWidthMm/physicalHeightMm are accepted aliases. Viewport defaults to DEFAULT_VIEWPORT,
+ * and an explicit options.viewport wins over a positional viewport when both are supplied.
+ * Contour topology is validated before a ready model is returned. Coordinates are rounded to six
+ * decimal places, and service radii/sizes are clamped to half the smaller physical dimension.
  */
-export const renderGeometryTemplate = (template, options = {}, legacyHeightMm, legacyViewport) => {
+export const renderGeometryTemplate = (template, dimensionsOrOptions = {}, heightOrViewport, legacyViewport) => {
   try {
-    const renderOptions = normalizeOptions(options, legacyHeightMm, legacyViewport);
-    const { widthMm, heightMm } = getPhysicalDimensions(renderOptions);
-    const viewport = normalizeViewport(renderOptions.viewport);
+    const options = normalizeRenderOptions(dimensionsOrOptions, heightOrViewport, legacyViewport);
+    if (!options) {
+      return invalidResult('invalid', 'Render options must be an object.');
+    }
+    const widthMm = Number(options.widthMm);
+    const heightMm = Number(options.heightMm);
+    const viewport = normalizeViewport(options.viewport);
     if (!finitePositive(widthMm) || !finitePositive(heightMm) || !viewport) {
       return invalidResult('invalid', 'Positive physical dimensions and a viewport are required.');
     }
