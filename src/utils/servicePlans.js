@@ -1,4 +1,5 @@
 import { findServiceMatches } from './serviceMatching';
+import { validateGeometryTemplate } from './geometryTemplates';
 
 export const SERVICE_PLAN_VERSION = 1;
 
@@ -18,6 +19,51 @@ const cloneValue = (value) => {
 };
 
 const isRecord = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
+
+const getExplicitContourSnapshot = (row) => {
+  if (isRecord(row) && hasOwn(row, 'contourSnapshot') && row.contourSnapshot !== undefined) {
+    return { provided: true, value: row.contourSnapshot };
+  }
+  if (
+    isRecord(row?.piece)
+    && hasOwn(row.piece, 'contourSnapshot')
+    && row.piece.contourSnapshot !== undefined
+  ) {
+    return { provided: true, value: row.piece.contourSnapshot };
+  }
+  return { provided: false, value: undefined };
+};
+
+export const normalizePieceContourSnapshot = (snapshot) => {
+  if (snapshot === undefined || snapshot === null) return snapshot;
+  if (!isRecord(snapshot) || snapshot.kind !== 'piece-contour') {
+    const error = new Error('Piece contour snapshot must have kind "piece-contour".');
+    error.code = 'invalid-geometry-template';
+    throw error;
+  }
+
+  const candidate = {
+    ...(snapshot.id !== undefined ? { id: snapshot.id } : {}),
+    ...(snapshot.templateId !== undefined ? { templateId: snapshot.templateId } : {}),
+    schemaVersion: snapshot.schemaVersion,
+    templateVersion: snapshot.templateVersion,
+    name: snapshot.name,
+    kind: snapshot.kind,
+    payload: snapshot.payload
+  };
+  const canonical = validateGeometryTemplate(candidate);
+  return {
+    id: canonical.id,
+    schemaVersion: canonical.schemaVersion,
+    templateVersion: canonical.templateVersion,
+    name: canonical.name,
+    kind: 'piece-contour',
+    payload: cloneValue(canonical.payload)
+  };
+};
+
+export const clonePieceContourSnapshot = (snapshot) => normalizePieceContourSnapshot(snapshot);
 
 const compactParameterDefinition = (parameter) => {
   if (!isRecord(parameter)) return parameter;
@@ -73,6 +119,9 @@ export const compactServicePlan = (plan) => {
   if (!isRecord(plan)) return plan;
 
   const nextPlan = cloneValue(plan);
+  if (isRecord(nextPlan.piece) && hasOwn(nextPlan.piece, 'contourSnapshot')) {
+    nextPlan.piece.contourSnapshot = normalizePieceContourSnapshot(nextPlan.piece.contourSnapshot);
+  }
   return {
     ...nextPlan,
     groups: Array.isArray(nextPlan.groups)
@@ -176,21 +225,26 @@ const createOperationGroups = (quantity, operations) => groupUnitsByOperations(
 export const createServicePlanSeed = (row, services = []) => {
   const quantity = asPositiveInteger(row?.cant, 1);
   const operations = createDetectedOperations(row?.detalle, services);
+  const explicitContour = getExplicitContourSnapshot(row);
+  const piece = {
+    quantity,
+    lengthMm: asMillimetres(row?.largo),
+    widthMm: asMillimetres(row?.ancho),
+    edges: {
+      l1: row?.l1 == null ? '' : String(row.l1),
+      l2: row?.l2 == null ? '' : String(row.l2),
+      a1: row?.a1 == null ? '' : String(row.a1),
+      a2: row?.a2 == null ? '' : String(row.a2)
+    }
+  };
+  if (explicitContour.provided) {
+    piece.contourSnapshot = normalizePieceContourSnapshot(explicitContour.value);
+  }
 
   return {
     version: SERVICE_PLAN_VERSION,
     rowId: row?.id || null,
-    piece: {
-      quantity,
-      lengthMm: asMillimetres(row?.largo),
-      widthMm: asMillimetres(row?.ancho),
-      edges: {
-        l1: row?.l1 == null ? '' : String(row.l1),
-        l2: row?.l2 == null ? '' : String(row.l2),
-        a1: row?.a1 == null ? '' : String(row.a1),
-        a2: row?.a2 == null ? '' : String(row.a2)
-      }
-    },
+    piece,
     groups: createOperationGroups(quantity, operations)
   };
 };
@@ -290,9 +344,21 @@ const preserveGroupIdentities = (groups, existingGroups) => {
   });
 };
 
+const preservePieceContourSnapshot = (piece, existingPlan) => {
+  if (hasOwn(piece, 'contourSnapshot')) return piece;
+  if (!isRecord(existingPlan?.piece) || !hasOwn(existingPlan.piece, 'contourSnapshot')) return piece;
+  return {
+    ...piece,
+    contourSnapshot: clonePieceContourSnapshot(existingPlan.piece.contourSnapshot)
+  };
+};
+
 export const synchronizeServicePlanWithRow = (existingPlan, row, services = []) => {
   const freshPlan = createServicePlanSeed(row, services);
-  if (!existingPlan?.groups?.length) return freshPlan;
+  const synchronizedPiece = preservePieceContourSnapshot(freshPlan.piece, existingPlan);
+  if (!existingPlan?.groups?.length) {
+    return { ...freshPlan, piece: synchronizedPiece };
+  }
 
   const existingOperationsByUnit = new Map();
   const existingOperationsByService = new Map();
@@ -331,7 +397,7 @@ export const synchronizeServicePlanWithRow = (existingPlan, row, services = []) 
   return {
     version: SERVICE_PLAN_VERSION,
     rowId: row?.id || existingPlan.rowId || null,
-    piece: freshPlan.piece,
+    piece: synchronizedPiece,
     groups: synchronizedGroups
   };
 };

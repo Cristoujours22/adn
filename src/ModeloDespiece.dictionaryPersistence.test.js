@@ -77,8 +77,10 @@ import { doc, getDoc, getDocs, setDoc } from 'firebase/firestore';
 import ModeloDespiece, {
   buildVersionSnapshot,
   persistUserServiceCatalog,
+  restoreVersionSnapshot,
   shouldApplyHydratedServiceCatalog
 } from './ModeloDespiece';
+import { synchronizeServicePlanWithRow } from './utils/servicePlans';
 
 const services = [{
   nomenclatura: 'COR',
@@ -176,6 +178,116 @@ describe('version snapshot service-plan persistence', () => {
       parameters: []
     });
     expect(plan.groups[0].operations[0].planProfile).toBeDefined();
+  });
+
+  test('round trips a canonical piece contour snapshot without catalog ownership metadata', () => {
+    const contourSnapshot = {
+      id: 'piece-l-contour',
+      schemaVersion: 1,
+      templateVersion: 1,
+      name: 'Contorno L',
+      kind: 'piece-contour',
+      ownerId: 'catalog-owner',
+      payload: {
+        closed: true,
+        points: [
+          { id: 'p-1', xRatio: 0, yRatio: 0 },
+          { id: 'p-2', xRatio: 1, yRatio: 0 },
+          { id: 'p-3', xRatio: 1, yRatio: 0.5 },
+          { id: 'p-4', xRatio: 0.5, yRatio: 0.5 },
+          { id: 'p-5', xRatio: 0.5, yRatio: 1 },
+          { id: 'p-6', xRatio: 0, yRatio: 1 }
+        ],
+        segments: [
+          { id: 's-1', startPointId: 'p-1', endPointId: 'p-2', kind: 'line' },
+          { id: 's-2', startPointId: 'p-2', endPointId: 'p-3', kind: 'line' },
+          { id: 's-3', startPointId: 'p-3', endPointId: 'p-4', kind: 'line' },
+          { id: 's-4', startPointId: 'p-4', endPointId: 'p-5', kind: 'line' },
+          { id: 's-5', startPointId: 'p-5', endPointId: 'p-6', kind: 'line' },
+          { id: 's-6', startPointId: 'p-6', endPointId: 'p-1', kind: 'line' }
+        ]
+      }
+    };
+    const source = {
+      despieces: [{ filas: [{ servicePlan: {
+        piece: { quantity: 1, lengthMm: 600, widthMm: 400, edges: {}, contourSnapshot }
+      } }] }],
+      servicios: []
+    };
+
+    const version = buildVersionSnapshot(source);
+    const restored = restoreVersionSnapshot(version);
+    const persistedContour = version.datos[0].filas[0].servicePlan.piece.contourSnapshot;
+
+    expect(persistedContour).toEqual({
+      id: 'piece-l-contour',
+      schemaVersion: 1,
+      templateVersion: 1,
+      name: 'Contorno L',
+      kind: 'piece-contour',
+      payload: contourSnapshot.payload
+    });
+    expect(restored.despieces[0].filas[0].servicePlan.piece.contourSnapshot).toEqual(persistedContour);
+    expect(contourSnapshot.ownerId).toBe('catalog-owner');
+  });
+
+  test('preserves a model contour without row input and honors explicit null removal', () => {
+    const contourSnapshot = {
+      id: 'model-contour',
+      schemaVersion: 1,
+      templateVersion: 1,
+      name: 'Contorno modelo',
+      kind: 'piece-contour',
+      ownerId: 'catalog-owner',
+      payload: {
+        closed: true,
+        points: [
+          { id: 'p-1', xRatio: 0, yRatio: 0 },
+          { id: 'p-2', xRatio: 1, yRatio: 0 },
+          { id: 'p-3', xRatio: 1, yRatio: 1 },
+          { id: 'p-4', xRatio: 0, yRatio: 1 }
+        ],
+        segments: [
+          { id: 's-1', startPointId: 'p-1', endPointId: 'p-2', kind: 'line' },
+          { id: 's-2', startPointId: 'p-2', endPointId: 'p-3', kind: 'line' },
+          { id: 's-3', startPointId: 'p-3', endPointId: 'p-4', kind: 'line' },
+          { id: 's-4', startPointId: 'p-4', endPointId: 'p-1', kind: 'line' }
+        ]
+      }
+    };
+    const existingPlan = {
+      version: 1,
+      rowId: 'row-1',
+      piece: {
+        quantity: 1,
+        lengthMm: 600,
+        widthMm: 400,
+        edges: {},
+        contourSnapshot
+      },
+      groups: []
+    };
+    const row = { id: 'row-1', cant: '1', largo: '600', ancho: '400', detalle: '' };
+
+    const preserved = synchronizeServicePlanWithRow(existingPlan, row, []);
+    const removed = synchronizeServicePlanWithRow(
+      preserved,
+      { ...row, contourSnapshot: null },
+      []
+    );
+    const synchronizedAgain = synchronizeServicePlanWithRow(removed, row, []);
+
+    expect(preserved.piece.contourSnapshot).toEqual({
+      id: 'model-contour',
+      schemaVersion: 1,
+      templateVersion: 1,
+      name: 'Contorno modelo',
+      kind: 'piece-contour',
+      payload: contourSnapshot.payload
+    });
+    expect(preserved.piece.contourSnapshot).not.toBe(contourSnapshot);
+    expect(removed.piece).toHaveProperty('contourSnapshot', null);
+    expect(synchronizedAgain.piece).toHaveProperty('contourSnapshot', null);
   });
 });
 

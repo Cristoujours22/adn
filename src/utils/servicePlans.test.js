@@ -5,6 +5,7 @@ import {
   compactServicePlan,
   createServicePlanSeed,
   mergeIdenticalPlanGroups,
+  normalizePieceContourSnapshot,
   splitPlanUnits,
   synchronizeServicePlanWithRow
 } from './servicePlans';
@@ -44,6 +45,35 @@ const row = (overrides = {}) => ({
   l2: '1',
   a1: '1',
   a2: '1',
+  ...overrides
+});
+
+const contourSnapshot = (overrides = {}) => ({
+  id: 'piece-l-contour',
+  schemaVersion: 1,
+  templateVersion: 2,
+  name: 'Contorno L histórico',
+  kind: 'piece-contour',
+  ownerId: 'catalog-owner',
+  payload: {
+    closed: true,
+    points: [
+      { id: 'p-1', xRatio: 0, yRatio: 0 },
+      { id: 'p-2', xRatio: 1, yRatio: 0 },
+      { id: 'p-3', xRatio: 1, yRatio: 0.5 },
+      { id: 'p-4', xRatio: 0.5, yRatio: 0.5 },
+      { id: 'p-5', xRatio: 0.5, yRatio: 1 },
+      { id: 'p-6', xRatio: 0, yRatio: 1 }
+    ],
+    segments: [
+      { id: 's-1', startPointId: 'p-1', endPointId: 'p-2', kind: 'line' },
+      { id: 's-2', startPointId: 'p-2', endPointId: 'p-3', kind: 'line' },
+      { id: 's-3', startPointId: 'p-3', endPointId: 'p-4', kind: 'line' },
+      { id: 's-4', startPointId: 'p-4', endPointId: 'p-5', kind: 'line' },
+      { id: 's-5', startPointId: 'p-5', endPointId: 'p-6', kind: 'line' },
+      { id: 's-6', startPointId: 'p-6', endPointId: 'p-1', kind: 'line' }
+    ]
+  },
   ...overrides
 });
 
@@ -104,6 +134,214 @@ describe('service plan instances', () => {
     }));
     expect(compact.groups[0].operations[0].planProfile).toBeUndefined();
     expect(plan.groups[0].operations[0].planProfile).toEqual(services[0].planProfile);
+  });
+
+  test('compacts a piece contour snapshot to its exact owner-free canonical shape', () => {
+    const sourceContour = contourSnapshot();
+    const plan = createServicePlanSeed(row({ cant: 1, detalle: 'Divisor curva' }), services);
+    plan.piece.contourSnapshot = sourceContour;
+    const sourceJson = JSON.stringify(plan);
+
+    const compact = compactServicePlan(plan);
+
+    expect(compact.piece.contourSnapshot).toEqual({
+      id: 'piece-l-contour',
+      schemaVersion: 1,
+      templateVersion: 2,
+      name: 'Contorno L histórico',
+      kind: 'piece-contour',
+      payload: sourceContour.payload
+    });
+    expect(compact.piece.contourSnapshot).not.toBe(sourceContour);
+    expect(compact.piece.contourSnapshot.payload).not.toBe(sourceContour.payload);
+    compact.piece.contourSnapshot.payload.points[0].xRatio = 0.25;
+    expect(sourceContour.payload.points[0].xRatio).toBe(0);
+    expect(JSON.stringify(plan)).toBe(sourceJson);
+  });
+
+  test('serializes a compact contour plan as an exact parsed object with byte-stable repeated compaction', () => {
+    const plan = createServicePlanSeed(row({
+      cant: 1,
+      detalle: 'Divisor curva',
+      contourSnapshot: contourSnapshot()
+    }), services);
+    const operation = plan.groups[0].operations[0];
+    Object.assign(operation, {
+      geometryId: 'rounded-corners',
+      parameters: { radius: 80 },
+      placement: { anchor: 'outer-contour', offsetMm: { x: 12, y: 34 } },
+      metadata: { source: 'manual', revision: 3 }
+    });
+
+    const compact = compactServicePlan(plan);
+    const compactJson = JSON.stringify(compact);
+
+    expect(JSON.parse(compactJson)).toEqual({
+      version: 1,
+      rowId: 'row_7',
+      piece: {
+        quantity: 1,
+        lengthMm: 600,
+        widthMm: 600,
+        edges: { l1: '1', l2: '1', a1: '1', a2: '1' },
+        contourSnapshot: {
+          id: 'piece-l-contour',
+          schemaVersion: 1,
+          templateVersion: 2,
+          name: 'Contorno L histórico',
+          kind: 'piece-contour',
+          payload: contourSnapshot().payload
+        }
+      },
+      groups: [{
+        id: 'group-1',
+        unitIndexes: [1],
+        operations: [{
+          id: 'operation-1',
+          serviceId: 'CURVE',
+          detectedQuantity: 1,
+          hasExplicitQuantity: false,
+          geometryId: 'rounded-corners',
+          parameters: { radius: 80 },
+          placement: { anchor: 'outer-contour', offsetMm: { x: 12, y: 34 } },
+          metadata: { source: 'manual', revision: 3 },
+          geometryDefinition: {
+            id: 'rounded-corners',
+            label: 'Esquinas redondeadas',
+            primitive: 'rounded-corners',
+            parameters: []
+          }
+        }]
+      }]
+    });
+    expect(JSON.stringify(compactServicePlan(JSON.parse(compactJson)))).toBe(compactJson);
+  });
+
+  test('keeps contour compaction from dropping piece or authored operation fields', () => {
+    const plan = createServicePlanSeed(row({
+      cant: 2,
+      l1: 'B',
+      l2: 'C',
+      a1: 'A',
+      a2: 'D',
+      contourSnapshot: contourSnapshot()
+    }), services);
+    const operation = plan.groups[0].operations[0];
+    operation.geometryId = 'rounded-corners';
+    operation.parameters = { radius: 80, corner: 'top-right' };
+    operation.placement = { anchor: 'outer-contour', offsetMm: { x: 12, y: 34 }, rotationDeg: 90 };
+    operation.metadata = { source: 'manual', revision: 3 };
+
+    const compact = compactServicePlan(plan);
+
+    expect(compact.piece).toMatchObject({
+      quantity: 2,
+      lengthMm: 600,
+      widthMm: 600,
+      edges: { l1: 'B', l2: 'C', a1: 'A', a2: 'D' },
+      contourSnapshot: expect.objectContaining({ kind: 'piece-contour' })
+    });
+    expect(compact.groups[0].operations[0]).toEqual({
+      id: 'operation-1',
+      serviceId: 'CURVE',
+      detectedQuantity: 1,
+      hasExplicitQuantity: false,
+      geometryId: 'rounded-corners',
+      parameters: { radius: 80, corner: 'top-right' },
+      placement: { anchor: 'outer-contour', offsetMm: { x: 12, y: 34 }, rotationDeg: 90 },
+      metadata: { source: 'manual', revision: 3 },
+      geometryDefinition: {
+        id: 'rounded-corners',
+        label: 'Esquinas redondeadas',
+        primitive: 'rounded-corners',
+        parameters: []
+      }
+    });
+  });
+
+  test('keeps legacy plans without a contour snapshot unchanged for rectangle fallback', () => {
+    const plan = createServicePlanSeed(row({ cant: 1, detalle: 'Divisor curva' }), services);
+
+    const compact = compactServicePlan(plan);
+    const synchronized = synchronizeServicePlanWithRow(
+      compact,
+      row({ cant: 1, largo: '800', ancho: '500', detalle: 'Divisor curva' }),
+      services
+    );
+
+    expect(compact.piece).not.toHaveProperty('contourSnapshot');
+    expect(synchronized.piece).not.toHaveProperty('contourSnapshot');
+    expect(synchronized.piece).toMatchObject({ quantity: 1, lengthMm: 800, widthMm: 500 });
+  });
+
+  test.each([
+    ['unsupported kind', { kind: 'service-geometry' }],
+    ['invalid topology', { payload: { ...contourSnapshot().payload, segments: [] } }]
+  ])('rejects %s without mutating authored input', (_label, changes) => {
+    const invalid = contourSnapshot(changes);
+    const sourceJson = JSON.stringify(invalid);
+
+    expect(() => normalizePieceContourSnapshot(invalid)).toThrow(/piece-contour|topolog|segment/i);
+    expect(JSON.stringify(invalid)).toBe(sourceJson);
+  });
+
+  test('preserves and replaces contour snapshots during row synchronization', () => {
+    const savedContour = contourSnapshot();
+    const replacement = contourSnapshot({
+      id: 'piece-rectangle',
+      name: 'Contorno rectangular',
+      payload: {
+        closed: true,
+        points: [
+          { id: 'p-1', xRatio: 0, yRatio: 0 },
+          { id: 'p-2', xRatio: 1, yRatio: 0 },
+          { id: 'p-3', xRatio: 1, yRatio: 1 },
+          { id: 'p-4', xRatio: 0, yRatio: 1 }
+        ],
+        segments: [
+          { id: 's-1', startPointId: 'p-1', endPointId: 'p-2', kind: 'line' },
+          { id: 's-2', startPointId: 'p-2', endPointId: 'p-3', kind: 'line' },
+          { id: 's-3', startPointId: 'p-3', endPointId: 'p-4', kind: 'line' },
+          { id: 's-4', startPointId: 'p-4', endPointId: 'p-1', kind: 'line' }
+        ]
+      }
+    });
+    const existing = createServicePlanSeed(row({ cant: 1, detalle: 'Divisor curva' }), services);
+    existing.piece.contourSnapshot = normalizePieceContourSnapshot(savedContour);
+
+    const preserved = synchronizeServicePlanWithRow(
+      existing,
+      row({ cant: 2, largo: '800', detalle: 'Divisor curva' }),
+      services
+    );
+    const replaced = synchronizeServicePlanWithRow(
+      preserved,
+      row({ cant: 2, contourSnapshot: replacement, detalle: 'Divisor curva' }),
+      services
+    );
+
+    expect(preserved.piece.contourSnapshot).toEqual(normalizePieceContourSnapshot(savedContour));
+    expect(preserved.piece.contourSnapshot).not.toBe(existing.piece.contourSnapshot);
+    expect(replaced.piece.contourSnapshot).toEqual(normalizePieceContourSnapshot(replacement));
+  });
+
+  test('represents explicit contour removal without resurrecting the saved snapshot', () => {
+    const existing = createServicePlanSeed(row({ cant: 1, detalle: 'Divisor curva' }), services);
+    existing.piece.contourSnapshot = normalizePieceContourSnapshot(contourSnapshot());
+
+    const removed = synchronizeServicePlanWithRow(
+      existing,
+      row({ cant: 1, contourSnapshot: null, detalle: 'Divisor curva' }),
+      services
+    );
+    const synchronizedAgain = synchronizeServicePlanWithRow(
+      removed,
+      row({ cant: 1, detalle: 'Divisor curva' }),
+      services
+    );
+
+    expect(removed.piece).toHaveProperty('contourSnapshot', null);
+    expect(synchronizedAgain.piece).toHaveProperty('contourSnapshot', null);
   });
 
   test('rehydrates the current profile while preserving saved authored geometry', () => {

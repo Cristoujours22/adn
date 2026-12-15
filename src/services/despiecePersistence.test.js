@@ -41,6 +41,34 @@ const planWithProfile = {
   }]
 };
 
+const validContourSnapshot = {
+  id: 'piece-l-contour',
+  schemaVersion: 1,
+  templateVersion: 2,
+  name: 'Contorno L histórico',
+  kind: 'piece-contour',
+  ownerId: 'catalog-owner',
+  payload: {
+    closed: true,
+    points: [
+      { id: 'p-1', xRatio: 0, yRatio: 0 },
+      { id: 'p-2', xRatio: 1, yRatio: 0 },
+      { id: 'p-3', xRatio: 1, yRatio: 0.5 },
+      { id: 'p-4', xRatio: 0.5, yRatio: 0.5 },
+      { id: 'p-5', xRatio: 0.5, yRatio: 1 },
+      { id: 'p-6', xRatio: 0, yRatio: 1 }
+    ],
+    segments: [
+      { id: 's-1', startPointId: 'p-1', endPointId: 'p-2', kind: 'line' },
+      { id: 's-2', startPointId: 'p-2', endPointId: 'p-3', kind: 'line' },
+      { id: 's-3', startPointId: 'p-3', endPointId: 'p-4', kind: 'line' },
+      { id: 's-4', startPointId: 'p-4', endPointId: 'p-5', kind: 'line' },
+      { id: 's-5', startPointId: 'p-5', endPointId: 'p-6', kind: 'line' },
+      { id: 's-6', startPointId: 'p-6', endPointId: 'p-1', kind: 'line' }
+    ]
+  }
+};
+
 test('commits the project envelope through the authoritative primary batch', async () => {
   const { api, batch } = makeFirestore();
   const result = await persistDespieceSnapshot(snapshot, api, { history: api.history, defaults: api.defaults });
@@ -76,6 +104,121 @@ test('persists embedded service plans without their full runtime profile', async
   expect(operation.geometryDefinition).toEqual(planWithProfile.groups[0].operations[0].planProfile.geometries[0]);
   expect(operation.parameters).toEqual({ radius: 80 });
   expect(projectSnapshot.despieces[0].filas[0].servicePlan.groups[0].operations[0].planProfile).toBeDefined();
+});
+
+test('persists an owner-free canonical piece contour snapshot without mutating the caller', async () => {
+  const { api, batch } = makeFirestore();
+  const projectSnapshot = {
+    ...snapshot,
+    despieces: [{
+      id: 'tab-1',
+      filas: [{
+        id: 'row-1',
+        servicePlan: {
+          ...planWithProfile,
+          piece: { ...planWithProfile.piece, contourSnapshot: validContourSnapshot }
+        }
+      }]
+    }]
+  };
+  const sourceJson = JSON.stringify(projectSnapshot);
+
+  await persistDespieceSnapshot(projectSnapshot, api);
+
+  const persisted = batch.set.mock.calls[0][1].despieces[0].filas[0].servicePlan.piece;
+  expect(persisted.contourSnapshot).toEqual({
+    id: 'piece-l-contour',
+    schemaVersion: 1,
+    templateVersion: 2,
+    name: 'Contorno L histórico',
+    kind: 'piece-contour',
+    payload: validContourSnapshot.payload
+  });
+  expect(JSON.stringify(projectSnapshot)).toBe(sourceJson);
+});
+
+test('keeps a compacted contour independent from its removed catalog template reference', async () => {
+  const { api, batch } = makeFirestore();
+  const catalogTemplate = JSON.parse(JSON.stringify(validContourSnapshot));
+  const projectSnapshot = {
+    ...snapshot,
+    despieces: [{
+      id: 'tab-1',
+      filas: [{
+        id: 'row-1',
+        servicePlan: {
+          ...planWithProfile,
+          piece: { ...planWithProfile.piece, contourSnapshot: catalogTemplate }
+        }
+      }]
+    }]
+  };
+
+  await persistDespieceSnapshot(projectSnapshot, api);
+
+  const persistedPlan = batch.set.mock.calls[0][1].despieces[0].filas[0].servicePlan;
+  const persistedJson = JSON.stringify(persistedPlan.piece.contourSnapshot);
+  catalogTemplate.payload.points[0].xRatio = 0.75;
+  delete catalogTemplate.payload.segments;
+  delete projectSnapshot.despieces[0].filas[0].servicePlan.piece.contourSnapshot;
+
+  expect(JSON.stringify(persistedPlan.piece.contourSnapshot)).toBe(persistedJson);
+  expect(persistedPlan.piece.contourSnapshot).toEqual({
+    id: 'piece-l-contour',
+    schemaVersion: 1,
+    templateVersion: 2,
+    name: 'Contorno L histórico',
+    kind: 'piece-contour',
+    payload: validContourSnapshot.payload
+  });
+  expect(persistedPlan.piece.contourSnapshot.payload.points).toHaveLength(6);
+  expect(persistedPlan.piece.contourSnapshot.payload.segments).toHaveLength(6);
+});
+
+test('rejects an invalid contour before any primary or secondary persistence work', async () => {
+  const history = jest.fn().mockResolvedValue();
+  const defaults = jest.fn().mockResolvedValue();
+  const { api, batch } = makeFirestore({ history, defaults });
+  const invalidSnapshot = {
+    ...snapshot,
+    despieces: [{
+      id: 'tab-1',
+      filas: [{
+        id: 'row-1',
+        servicePlan: {
+          ...planWithProfile,
+          piece: {
+            ...planWithProfile.piece,
+            contourSnapshot: {
+              ...validContourSnapshot,
+              payload: { ...validContourSnapshot.payload, segments: [] }
+            }
+          }
+        }
+      }]
+    }]
+  };
+  const sourceJson = JSON.stringify(invalidSnapshot);
+  const localIds = {
+    documentId: invalidSnapshot.documentId,
+    rowId: invalidSnapshot.despieces[0].filas[0].servicePlan.rowId,
+    groupId: invalidSnapshot.despieces[0].filas[0].servicePlan.groups[0].id,
+    operationId: invalidSnapshot.despieces[0].filas[0].servicePlan.groups[0].operations[0].id
+  };
+
+  await expect(persistDespieceSnapshot(invalidSnapshot, api, { history, defaults })).rejects.toThrow(
+    /piece-contour.*segment|segment.*piece-contour/i
+  );
+  expect(api.writeBatch).not.toHaveBeenCalled();
+  expect(batch.set).not.toHaveBeenCalled();
+  expect(batch.commit).not.toHaveBeenCalled();
+  expect(history).not.toHaveBeenCalled();
+  expect(defaults).not.toHaveBeenCalled();
+  expect(invalidSnapshot.documentId).toBe(localIds.documentId);
+  expect(invalidSnapshot.despieces[0].filas[0].servicePlan.rowId).toBe(localIds.rowId);
+  expect(invalidSnapshot.despieces[0].filas[0].servicePlan.groups[0].id).toBe(localIds.groupId);
+  expect(invalidSnapshot.despieces[0].filas[0].servicePlan.groups[0].operations[0].id).toBe(localIds.operationId);
+  expect(JSON.stringify(invalidSnapshot)).toBe(sourceJson);
 });
 
 test('rejects an oversized project before the primary Firestore write', async () => {
