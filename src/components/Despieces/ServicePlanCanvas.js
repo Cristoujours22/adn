@@ -1,4 +1,5 @@
 import React, { useId } from 'react';
+import { renderGeometryTemplate } from '../../utils/geometryTemplateRendering';
 import styles from './ServicePlanCanvas.module.css';
 
 const VIEWBOX_WIDTH = 520;
@@ -34,7 +35,8 @@ const normalizePiece = (piece, plan) => {
 
   return {
     lengthMm: firstPositiveNumber(source.lengthMm, source.length, source.largo),
-    widthMm: firstPositiveNumber(source.widthMm, source.width, source.ancho)
+    widthMm: firstPositiveNumber(source.widthMm, source.width, source.ancho),
+    contourSnapshot: source.contourSnapshot
   };
 };
 
@@ -344,9 +346,26 @@ const ServicePlanCanvas = ({ piece, operation, plan, className = '', svgRef }) =
   const x = PIECE_LEFT + (PIECE_MAX_WIDTH - pieceWidth) / 2;
   const y = PIECE_TOP + (PIECE_MAX_HEIGHT - pieceHeight) / 2;
   const pieceClassName = className ? `${styles.canvas} ${className}` : styles.canvas;
+  const hasContourSnapshot = normalizedPiece.contourSnapshot !== undefined
+    && normalizedPiece.contourSnapshot !== null;
+  const contourRender = hasContourSnapshot
+    ? renderGeometryTemplate(normalizedPiece.contourSnapshot, {
+      widthMm: normalizedPiece.lengthMm,
+      heightMm: normalizedPiece.widthMm,
+      viewport: { width: PIECE_MAX_WIDTH, height: PIECE_MAX_HEIGHT }
+    })
+    : null;
+  const hasValidContour = Boolean(contourRender?.ok && contourRender.kind === 'piece-contour');
+  const contourWarning = hasContourSnapshot && !hasValidContour;
 
   return (
-    <svg
+    <>
+      {contourWarning && (
+        <p className={styles.status} role="status">
+          No se pudo mostrar el contorno personalizado; se usa el rectángulo original.
+        </p>
+      )}
+      <svg
       aria-describedby={descriptionId}
       aria-labelledby={titleId}
       className={pieceClassName}
@@ -361,7 +380,9 @@ const ServicePlanCanvas = ({ piece, operation, plan, className = '', svgRef }) =
     >
       <title id={titleId}>Plano CAD de pieza</title>
       <desc id={descriptionId}>
-        Pieza rectangular de {formatMillimetres(normalizedPiece.lengthMm)} por {formatMillimetres(normalizedPiece.widthMm)} milímetros con cotas exteriores.
+        {hasValidContour
+          ? `Pieza con contorno personalizado de ${formatMillimetres(normalizedPiece.lengthMm)} por ${formatMillimetres(normalizedPiece.widthMm)} milímetros con cotas exteriores.`
+          : `Pieza rectangular de ${formatMillimetres(normalizedPiece.lengthMm)} por ${formatMillimetres(normalizedPiece.widthMm)} milímetros con cotas exteriores.`}
       </desc>
       <defs>
         <marker
@@ -375,8 +396,24 @@ const ServicePlanCanvas = ({ piece, operation, plan, className = '', svgRef }) =
           <path className={styles.arrowHead} d="M 7 0 L 0 3.5 L 7 7" />
         </marker>
       </defs>
-      {!geometry.primitive && (
-        <rect className={styles.piece} height={pieceHeight} width={pieceWidth} x={x} y={y} />
+      {hasValidContour ? (
+        <g transform={`translate(${PIECE_LEFT} ${PIECE_TOP})`}>
+          <path
+            className={styles.piece}
+            d={contourRender.path}
+            data-piece-contour="true"
+            data-testid="service-plan-piece-contour"
+          />
+        </g>
+      ) : (
+        <rect
+          className={styles.piece}
+          data-testid="service-plan-piece-rectangle"
+          height={pieceHeight}
+          width={pieceWidth}
+          x={x}
+          y={y}
+        />
       )}
       {geometry.primitive && renderGeometry(
         geometry.primitive,
@@ -398,6 +435,7 @@ const ServicePlanCanvas = ({ piece, operation, plan, className = '', svgRef }) =
         y={y}
       />
     </svg>
+    </>
   );
 };
 

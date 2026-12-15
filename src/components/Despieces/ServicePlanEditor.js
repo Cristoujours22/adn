@@ -8,6 +8,7 @@ import {
   downloadServicePlanSvg
 } from '../../utils/servicePlanExport';
 import ServicePlanCanvas from './ServicePlanCanvas';
+import PieceContourEditor from './PieceContourEditor';
 import styles from './ServicePlanEditor.module.css';
 
 const clonePlan = (plan) => JSON.parse(JSON.stringify(plan));
@@ -74,7 +75,9 @@ const ServicePlanEditor = ({
   );
   const [selectedUnits, setSelectedUnits] = useState([]);
   const [exportStatus, setExportStatus] = useState(null);
+  const [isContourEditorOpen, setIsContourEditorOpen] = useState(false);
   const closeButtonRef = useRef(null);
+  const contourTriggerRef = useRef(null);
   const canvasRef = useRef(null);
 
   useEffect(() => {
@@ -85,8 +88,25 @@ const ServicePlanEditor = ({
     setSelectedOperationId(nextDraft.groups?.[0]?.operations?.[0]?.id || null);
     setSelectedUnits([]);
     setExportStatus(null);
+    setIsContourEditorOpen(false);
     requestAnimationFrame(() => closeButtonRef.current?.focus());
   }, [isOpen, plan]);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const handleEscape = (event) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      if (isContourEditorOpen) {
+        setIsContourEditorOpen(false);
+        requestAnimationFrame(() => contourTriggerRef.current?.focus());
+        return;
+      }
+      onClose?.();
+    };
+    document.addEventListener('keydown', handleEscape);
+    return () => document.removeEventListener('keydown', handleEscape);
+  }, [isContourEditorOpen, isOpen, onClose]);
 
   const selectedGroup = getSelectedGroup(draft, selectedGroupId);
   const selectedOperation = getSelectedOperation(selectedGroup, selectedOperationId);
@@ -187,6 +207,28 @@ const ServicePlanEditor = ({
     setExportStatus(result.ok ? 'SVG descargado.' : result.error);
   };
 
+  const contourSnapshot = draft.piece?.contourSnapshot;
+  const hasContourSnapshot = contourSnapshot !== undefined && contourSnapshot !== null;
+  const openContourEditor = () => setIsContourEditorOpen(true);
+  const closeContourEditor = () => {
+    setIsContourEditorOpen(false);
+    requestAnimationFrame(() => contourTriggerRef.current?.focus());
+  };
+  const saveContour = (nextContour) => {
+    setDraft((current) => ({
+      ...current,
+      piece: { ...current.piece, contourSnapshot: nextContour }
+    }));
+    closeContourEditor();
+  };
+  const restoreRectangularContour = () => {
+    setDraft((current) => ({
+      ...current,
+      piece: { ...current.piece, contourSnapshot: null }
+    }));
+    setExportStatus(null);
+  };
+
   return (
     <aside
       aria-label={title}
@@ -213,6 +255,42 @@ const ServicePlanEditor = ({
           operation={selectedOperation}
           svgRef={canvasRef}
         />
+        <section className={`${styles.section} ${styles.contourSection}`} aria-labelledby="service-plan-contour">
+          <h3 id="service-plan-contour">Contorno real de la pieza</h3>
+          <p className={styles.contourHelp}>
+            {hasContourSnapshot
+              ? 'El plano usa un contorno personalizado guardado para esta pieza.'
+              : 'El plano usa el rectángulo original hasta que guardes un contorno personalizado.'}
+          </p>
+          <div className={styles.contourActions}>
+            <button
+              ref={contourTriggerRef}
+              type="button"
+              className={styles.secondary}
+              aria-controls="service-plan-contour-editor"
+              aria-expanded={isContourEditorOpen}
+              onClick={openContourEditor}
+            >
+              {hasContourSnapshot ? 'Editar contorno de pieza' : 'Crear contorno de pieza'}
+            </button>
+            {hasContourSnapshot && (
+              <button type="button" className={styles.secondary} onClick={restoreRectangularContour}>
+                Restaurar rectángulo
+              </button>
+            )}
+          </div>
+          {isContourEditorOpen && (
+            <div id="service-plan-contour-editor" className={styles.contourEditorPanel}>
+              <PieceContourEditor
+                initialContour={contourSnapshot ?? null}
+                lengthMm={draft.piece.lengthMm}
+                widthMm={draft.piece.widthMm}
+                onCancel={closeContourEditor}
+                onSave={saveContour}
+              />
+            </div>
+          )}
+        </section>
         <button type="button" className={styles.secondary} onClick={handleExport}>
           Descargar SVG
         </button>
