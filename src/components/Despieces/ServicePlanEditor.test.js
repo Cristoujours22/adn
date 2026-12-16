@@ -29,6 +29,14 @@ const contourSnapshot = {
   }
 };
 
+const invalidContourSnapshot = {
+  ...contourSnapshot,
+  payload: {
+    ...contourSnapshot.payload,
+    segments: []
+  }
+};
+
 const plan = {
   version: 1,
   rowId: 'row_7',
@@ -103,6 +111,111 @@ describe('ServicePlanEditor', () => {
         })]
       })]
     }));
+  });
+
+  test('opens and saves a legacy plan without a piece through an immutable piece object', () => {
+    const legacyPlan = JSON.parse(JSON.stringify(plan));
+    delete legacyPlan.piece;
+    const onApply = jest.fn();
+    render(
+      <ServicePlanEditor
+        isOpen
+        plan={legacyPlan}
+        row={{ detalle: 'Divisor curva' }}
+        onApply={onApply}
+        onClose={jest.fn()}
+      />
+    );
+
+    expect(screen.getByText(/1000 × 700 mm/i)).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Geometría' }), { target: { value: 'full-circle' } });
+    fireEvent.click(screen.getByRole('button', { name: /crear contorno de pieza/i }));
+    const contourEditor = screen.getByTestId('piece-contour-editor');
+    expect(within(contourEditor).getByLabelText(/largo de la pieza/i)).toHaveValue(1000);
+    expect(within(contourEditor).getByLabelText(/ancho de la pieza/i)).toHaveValue(700);
+    fireEvent.click(within(contourEditor).getByRole('button', { name: /guardar contorno/i }));
+    fireEvent.click(screen.getByRole('button', { name: /aplicar plano/i }));
+
+    const appliedPlan = onApply.mock.calls[0][0];
+    expect(appliedPlan).not.toBe(legacyPlan);
+    expect(appliedPlan.piece).toEqual(expect.objectContaining({
+      lengthMm: 1000,
+      widthMm: 700,
+      contourSnapshot: expect.objectContaining({ kind: 'piece-contour' })
+    }));
+    expect(legacyPlan).not.toHaveProperty('piece');
+  });
+
+  test('opens and cancels contour editing for a legacy plan without a piece', () => {
+    const legacyPlan = JSON.parse(JSON.stringify(plan));
+    delete legacyPlan.piece;
+    const onApply = jest.fn();
+    render(
+      <ServicePlanEditor
+        isOpen
+        plan={legacyPlan}
+        row={{ detalle: 'Divisor curva' }}
+        onApply={onApply}
+        onClose={jest.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /crear contorno de pieza/i }));
+    fireEvent.click(within(screen.getByTestId('piece-contour-editor')).getByRole('button', { name: /^cancelar$/i }));
+    expect(screen.queryByTestId('piece-contour-editor')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Geometría' }), { target: { value: 'full-circle' } });
+    fireEvent.click(screen.getByRole('button', { name: /aplicar plano/i }));
+
+    expect(onApply).toHaveBeenCalledWith(expect.not.objectContaining({ piece: expect.anything() }));
+    expect(legacyPlan).not.toHaveProperty('piece');
+  });
+
+  test('marks an invalid non-null contour as fallback and allows repair', () => {
+    const invalidPlan = JSON.parse(JSON.stringify(plan));
+    invalidPlan.piece.contourSnapshot = invalidContourSnapshot;
+    const onApply = jest.fn();
+    render(
+      <ServicePlanEditor
+        isOpen
+        plan={invalidPlan}
+        row={{ detalle: 'Divisor curva' }}
+        onApply={onApply}
+        onClose={jest.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('service-plan-contour-status')).toHaveTextContent(
+      /no se pudo mostrar el contorno personalizado; se usa el rectángulo original/i
+    );
+    expect(screen.getByRole('button', { name: /reparar contorno de pieza/i })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Geometría' }), { target: { value: 'full-circle' } });
+    fireEvent.click(screen.getByRole('button', { name: /reparar contorno de pieza/i }));
+    fireEvent.click(within(screen.getByTestId('piece-contour-editor')).getByRole('button', { name: /guardar contorno/i }));
+    fireEvent.click(screen.getByRole('button', { name: /aplicar plano/i }));
+
+    expect(onApply.mock.calls[0][0].piece.contourSnapshot).toMatchObject({ kind: 'piece-contour' });
+  });
+
+  test('allows explicit removal of an invalid non-null contour', () => {
+    const invalidPlan = JSON.parse(JSON.stringify(plan));
+    invalidPlan.piece.contourSnapshot = invalidContourSnapshot;
+    const onApply = jest.fn();
+    render(
+      <ServicePlanEditor
+        isOpen
+        plan={invalidPlan}
+        row={{ detalle: 'Divisor curva' }}
+        onApply={onApply}
+        onClose={jest.fn()}
+      />
+    );
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Geometría' }), { target: { value: 'full-circle' } });
+    fireEvent.click(screen.getByRole('button', { name: /restaurar rectángulo/i }));
+    fireEvent.click(screen.getByRole('button', { name: /aplicar plano/i }));
+
+    expect(onApply.mock.calls[0][0].piece.contourSnapshot).toBeNull();
+    expect(invalidPlan.piece.contourSnapshot).toEqual(invalidContourSnapshot);
   });
 
   test('creates a real contour and applies it through the immutable plan contract', () => {
