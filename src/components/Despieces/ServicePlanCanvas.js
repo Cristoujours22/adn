@@ -1,4 +1,5 @@
 import React, { useId } from 'react';
+import { isEdgeTreatmentOperation } from '../../utils/servicePlans';
 import { renderGeometryTemplate } from '../../utils/geometryTemplateRendering';
 import styles from './ServicePlanCanvas.module.css';
 
@@ -40,17 +41,25 @@ const normalizePiece = (piece, plan) => {
   };
 };
 
-const getOperationSource = (operation, plan) => (
-  operation
-  || plan?.groups?.find((group) => group?.operations?.length > 0)?.operations?.[0]
-  || null
-);
+const getOperationSources = (operation, plan, operations) => {
+  if (Array.isArray(operations)) return operations;
+  if (operation) return [operation];
+  const planOperations = Array.isArray(plan?.groups)
+    ? plan.groups.flatMap((group) => Array.isArray(group?.operations) ? group.operations : [])
+    : [];
+  return planOperations;
+};
 
 const getGeometryFromProfile = (operation) => {
   const geometryId = operation?.geometryId;
   const geometries = operation?.planProfile?.geometries || operation?.geometry?.profile?.geometries || [];
-  if (!geometryId || !Array.isArray(geometries)) return null;
-  return geometries.find((geometry) => geometry?.id === geometryId) || null;
+  if (geometryId && Array.isArray(geometries)) {
+    const profileGeometry = geometries.find((geometry) => geometry?.id === geometryId);
+    if (profileGeometry) return profileGeometry;
+  }
+  return operation?.geometryDefinition?.id === geometryId
+    ? operation.geometryDefinition
+    : null;
 };
 
 const getParameters = (operation, geometry) => {
@@ -77,9 +86,24 @@ const resolveGeometry = (operation) => {
 
   return {
     primitive,
-    scope: operation?.planProfile?.scope || operation?.geometry?.scope || null,
+    scope: operation?.planProfile?.scope
+      || operation?.geometry?.scope
+      || operation?.geometryDefinition?.scope
+      || null,
     parameters: getParameters(operation, profileGeometry)
   };
+};
+
+const getEdgeTargets = (operation) => {
+  const candidate = operation?.edgeTargets
+    ?? operation?.selectedSegmentIds
+    ?? operation?.selectedEdges;
+  if (!Array.isArray(candidate)) return [];
+  return Array.from(new Set(
+    candidate
+      .filter((value) => typeof value === 'string' && value.trim())
+      .map((value) => value.trim())
+  ));
 };
 
 const getCorner = (parameters) => {
@@ -259,6 +283,32 @@ const renderGeometry = (primitive, scope, parameters, piece, scale, x, y, width,
   );
 };
 
+const renderEdgeTargets = (operation, contourRender) => {
+  const targets = new Set(getEdgeTargets(operation));
+  return (contourRender?.segments || [])
+    .filter((segment) => targets.has(segment.id))
+    .map((segment) => (
+      <g
+        aria-label={`Línea de canto ${segment.label}`}
+        data-edge-segment-id={segment.id}
+        data-service-operation-id={operation?.id || ''}
+        data-testid="service-plan-edge-selection"
+        key={`${operation?.id || 'operation'}-${segment.id}`}
+      >
+        <line
+          className={styles.edgeSelection}
+          data-edge-segment-id={segment.id}
+          data-service-operation-id={operation?.id || ''}
+          data-testid={`service-plan-edge-selection-${segment.id}`}
+          x1={segment.start.x}
+          x2={segment.end.x}
+          y1={segment.start.y}
+          y2={segment.end.y}
+        />
+      </g>
+    ));
+};
+
 const DimensionLines = ({ x, y, width, height, piece, markerId }) => {
   const right = x + width;
   const bottom = y + height;
@@ -306,7 +356,7 @@ const DimensionLines = ({ x, y, width, height, piece, markerId }) => {
   );
 };
 
-const ServicePlanCanvas = ({ piece, operation, plan, className = '', svgRef }) => {
+const ServicePlanCanvas = ({ piece, operation, operations, plan, className = '', svgRef }) => {
   const titleId = `service-plan-canvas-title-${useId().replace(/:/g, '')}`;
   const descriptionId = `${titleId}-description`;
   const markerId = `${titleId}-arrow`;
@@ -320,16 +370,27 @@ const ServicePlanCanvas = ({ piece, operation, plan, className = '', svgRef }) =
     return <div className={`${styles.status} ${className}`.trim()} role="status">Las dimensiones deben ser mayores que cero.</div>;
   }
 
-  const sourceOperation = getOperationSource(operation, plan);
-  const geometry = resolveGeometry(sourceOperation);
-  if (geometry.primitive && !SUPPORTED_PRIMITIVES.includes(geometry.primitive)) {
+  const operationSources = getOperationSources(operation, plan, operations);
+  const operationModels = operationSources.map((sourceOperation, index) => ({
+    id: sourceOperation?.id || sourceOperation?.serviceId || `operation-${index + 1}`,
+    source: sourceOperation,
+    geometry: resolveGeometry(sourceOperation),
+    isEdgeOperation: isEdgeTreatmentOperation(sourceOperation)
+  }));
+  const unsupportedOperation = operationModels.find(({ geometry, isEdgeOperation }) => (
+    !isEdgeOperation
+    && geometry.primitive
+    && !SUPPORTED_PRIMITIVES.includes(geometry.primitive)
+  ));
+  if (unsupportedOperation) {
     return <div className={`${styles.status} ${className}`.trim()} role="status">Geometría no soportada.</div>;
   }
-  if (
+  const invalidOuterCircle = operationModels.find(({ geometry }) => (
     geometry.primitive === 'circle'
     && geometry.scope === 'outer-contour'
     && normalizedPiece.lengthMm !== normalizedPiece.widthMm
-  ) {
+  ));
+  if (invalidOuterCircle) {
     return (
       <div className={`${styles.status} ${className}`.trim()} role="status">
         Un círculo exterior requiere largo y ancho iguales.
@@ -415,17 +476,26 @@ const ServicePlanCanvas = ({ piece, operation, plan, className = '', svgRef }) =
           y={y}
         />
       )}
-      {geometry.primitive && renderGeometry(
-        geometry.primitive,
-        geometry.scope,
-        geometry.parameters,
-        normalizedPiece,
-        scale,
-        x,
-        y,
-        pieceWidth,
-        pieceHeight
-      )}
+      {operationModels.map(({ id, source, geometry, isEdgeOperation }, index) => (
+        <g data-service-operation-id={id} data-testid="service-plan-operation-layer" key={`${id}-${index}`}>
+          {!isEdgeOperation && geometry.primitive && renderGeometry(
+            geometry.primitive,
+            geometry.scope,
+            geometry.parameters,
+            normalizedPiece,
+            scale,
+            x,
+            y,
+            pieceWidth,
+            pieceHeight
+          )}
+          {hasValidContour && isEdgeOperation && getEdgeTargets(source).length > 0 && (
+            <g transform={`translate(${PIECE_LEFT} ${PIECE_TOP})`}>
+              {renderEdgeTargets(source, contourRender)}
+            </g>
+          )}
+        </g>
+      ))}
       <DimensionLines
         height={pieceHeight}
         markerId={markerId}

@@ -83,6 +83,22 @@ const plan = {
   ]
 };
 
+const createEdgePlan = (target, includeContour = true) => {
+  const nextPlan = JSON.parse(JSON.stringify(plan));
+  if (includeContour) nextPlan.piece.contourSnapshot = contourSnapshot;
+  nextPlan.groups[0].operations[0].geometryId = 'rounded-corners';
+  nextPlan.groups[0].operations[0].parameters = { radius: 80 };
+  nextPlan.groups[0].operations.push({
+    id: 'operation-edge',
+    serviceId: 'ENCHAPE',
+    geometryId: null,
+    parameters: {},
+    edgeTargets: [target],
+    planProfile: { scope: 'edge', mode: 'selectable', geometries: [] }
+  });
+  return nextPlan;
+};
+
 describe('ServicePlanEditor', () => {
   test('renders a contextual CAD drawer and applies declarative geometry values', () => {
     const onApply = jest.fn();
@@ -414,6 +430,102 @@ describe('ServicePlanEditor', () => {
     expect(screen.getByRole('button', { name: /aplicar plano/i })).toBeDisabled();
   });
 
+  test('does not expose edge selection for a regular geometry on a valid contour', () => {
+    const geometryPlan = JSON.parse(JSON.stringify(plan));
+    geometryPlan.piece.contourSnapshot = contourSnapshot;
+    geometryPlan.groups[0].operations[0].geometryId = 'rounded-corners';
+    geometryPlan.groups[0].operations[0].parameters = { radius: 80 };
+
+    render(
+      <ServicePlanEditor
+        isOpen
+        plan={geometryPlan}
+        row={{ detalle: 'Divisor curva' }}
+        onApply={jest.fn()}
+        onClose={jest.fn()}
+      />
+    );
+
+    expect(screen.queryByRole('group', { name: /líneas de canto para tratamiento de borde/i })).not.toBeInTheDocument();
+  });
+
+  test('selects and persists contour edge targets for an edge service', () => {
+    const edgePlan = JSON.parse(JSON.stringify(plan));
+    edgePlan.piece.contourSnapshot = contourSnapshot;
+    edgePlan.groups[0].operations[0].geometryId = 'rounded-corners';
+    edgePlan.groups[0].operations[0].parameters = { radius: 80 };
+    edgePlan.groups[0].operations.push({
+      id: 'operation-edge',
+      serviceId: 'ENCHAPE',
+      detectedQuantity: 1,
+      geometryId: null,
+      parameters: {},
+      edgeTargets: [],
+      planProfile: { scope: 'edge', mode: 'selectable', geometries: [] }
+    });
+    const onApply = jest.fn();
+
+    render(
+      <ServicePlanEditor
+        isOpen
+        plan={edgePlan}
+        row={{ detalle: 'Divisor curva y enchape manual' }}
+        onApply={onApply}
+        onClose={jest.fn()}
+      />
+    );
+
+    const serviceSelect = screen.getAllByRole('combobox')[0];
+    fireEvent.change(serviceSelect, { target: { value: 'operation-edge' } });
+
+    const edgeGroup = screen.getByRole('group', { name: /líneas de canto para tratamiento de borde/i });
+    expect(within(edgeGroup).getByLabelText(/segmento s-2/i)).toBeInTheDocument();
+    fireEvent.click(within(edgeGroup).getByLabelText(/segmento s-2/i));
+    fireEvent.click(within(edgeGroup).getByLabelText(/segmento s-4/i));
+
+    expect(screen.getAllByTestId('service-plan-edge-selection')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: /aplicar plano/i }));
+
+    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({
+      groups: [expect.objectContaining({
+        operations: expect.arrayContaining([
+          expect.objectContaining({
+            id: 'operation-edge',
+            edgeTargets: ['s-2', 's-4']
+          })
+        ])
+      })]
+    }));
+    expect(edgePlan.groups[0].operations[1].edgeTargets).toEqual([]);
+  });
+
+  test.each([
+    ['s-missing', true, /líneas guardadas.*ya no existen.*revisá.*seleccioná nuevamente/i],
+    ['s-1', false, /no hay un contorno real válido.*revisá.*seleccioná nuevamente/i]
+  ])('blocks apply when persisted edge targets cannot be validated', (target, includeContour, message) => {
+    const stalePlan = createEdgePlan(target, includeContour);
+    const onApply = jest.fn();
+
+    render(
+      <ServicePlanEditor
+        isOpen
+        plan={stalePlan}
+        row={{ detalle: 'Divisor curva y enchape manual' }}
+        onApply={onApply}
+        onClose={jest.fn()}
+      />
+    );
+
+    fireEvent.change(screen.getAllByRole('combobox')[0], { target: { value: 'operation-edge' } });
+    const applyButton = screen.getByRole('button', { name: /aplicar plano/i });
+    expect(applyButton).toBeDisabled();
+    expect(screen.getByTestId('service-plan-edge-target-validation')).toHaveTextContent(message);
+    fireEvent.click(applyButton);
+
+    expect(onApply).not.toHaveBeenCalled();
+    expect(stalePlan.groups[0].operations[1].edgeTargets).toEqual([target]);
+  });
+
   test('downloads the currently selected rendered plan as an SVG', () => {
     const originalXmlSerializer = global.XMLSerializer;
     const originalBlob = global.Blob;
@@ -473,6 +585,93 @@ describe('ServicePlanEditor', () => {
       expect(blobs[0].parts[0]).toContain('data-radius-mm="80"');
       expect(URLMock.createObjectURL).toHaveBeenCalledWith(blobs[0]);
       expect(URLMock.revokeObjectURL).toHaveBeenCalledWith('blob:service-plan');
+      expect(screen.getByText(/svg descargado/i)).toBeInTheDocument();
+    } finally {
+      global.XMLSerializer = originalXmlSerializer;
+      global.Blob = originalBlob;
+      global.URL = originalUrl;
+      window.XMLSerializer = originalWindowXmlSerializer;
+      window.Blob = originalWindowBlob;
+      window.URL = originalWindowUrl;
+      HTMLAnchorElement.prototype.click = originalAnchorClick;
+    }
+  });
+
+  test('exports the combined contour, service, and edge-treatment layers', () => {
+    const originalXmlSerializer = global.XMLSerializer;
+    const originalBlob = global.Blob;
+    const originalUrl = global.URL;
+    const originalWindowXmlSerializer = window.XMLSerializer;
+    const originalWindowBlob = window.Blob;
+    const originalWindowUrl = window.URL;
+    const originalAnchorClick = HTMLAnchorElement.prototype.click;
+    const nativeXmlSerializer = window.XMLSerializer;
+    const serialized = jest.fn((svg) => new nativeXmlSerializer().serializeToString(svg));
+    const blobs = [];
+    const BlobMock = jest.fn((parts, options) => {
+      const blob = { parts, options };
+      blobs.push(blob);
+      return blob;
+    });
+    const URLMock = {
+      createObjectURL: jest.fn(() => 'blob:combined-service-plan'),
+      revokeObjectURL: jest.fn()
+    };
+
+    try {
+      global.XMLSerializer = jest.fn(() => ({ serializeToString: serialized }));
+      global.Blob = BlobMock;
+      global.URL = URLMock;
+      window.XMLSerializer = global.XMLSerializer;
+      window.Blob = BlobMock;
+      window.URL = URLMock;
+      HTMLAnchorElement.prototype.click = jest.fn();
+
+      const exportPlan = JSON.parse(JSON.stringify(plan));
+      exportPlan.piece.contourSnapshot = contourSnapshot;
+      exportPlan.groups[0].operations[0].geometryId = 'rounded-corners';
+      exportPlan.groups[0].operations[0].parameters = { radius: 80 };
+      exportPlan.groups[0].operations.push(
+        {
+          id: 'operation-edge',
+          serviceId: 'ENCHAPE',
+          geometryId: 'edge-treatment',
+          parameters: {},
+          edgeTargets: ['s-2'],
+          planProfile: {
+            scope: 'edge',
+            geometries: [{ id: 'edge-treatment', primitive: 'edge-treatment' }]
+          }
+        },
+        {
+          id: 'operation-hole',
+          serviceId: 'PERFORACION',
+          geometryId: 'full-circle',
+          parameters: { diameter: 120 },
+          planProfile: {
+            scope: 'surface',
+            geometries: [{ id: 'full-circle', primitive: 'circle' }]
+          }
+        }
+      );
+
+      render(
+        <ServicePlanEditor
+          isOpen
+          plan={exportPlan}
+          row={{ detalle: 'Divisor curva y enchape manual' }}
+          onApply={jest.fn()}
+          onClose={jest.fn()}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /descargar svg/i }));
+
+      expect(blobs).toHaveLength(1);
+      expect(blobs[0].parts[0]).toContain('data-testid="service-plan-piece-contour"');
+      expect(blobs[0].parts[0]).toContain('data-geometry-primitive="rounded-corners"');
+      expect(blobs[0].parts[0]).toContain('data-geometry-primitive="circle"');
+      expect(blobs[0].parts[0]).toContain('data-testid="service-plan-edge-selection-s-2"');
       expect(screen.getByText(/svg descargado/i)).toBeInTheDocument();
     } finally {
       global.XMLSerializer = originalXmlSerializer;

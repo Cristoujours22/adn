@@ -284,7 +284,7 @@ test.describe('ADN browser workflows', () => {
     expect(await getTotalPieces(page)).toBe(totalBefore);
   });
 
-  test('saves, reloads, and downloads the selected service plan locally as standalone SVG', async ({ authenticatedPage: page }) => {
+  test('saves, reloads, and downloads the combined service plan locally as standalone SVG', async ({ authenticatedPage: page }) => {
     const observedRemoteExportRequests = [];
     page.on('request', (request) => {
       const url = request.url();
@@ -292,6 +292,119 @@ test.describe('ADN browser workflows', () => {
         observedRemoteExportRequests.push(url);
       }
     });
+
+    const serviceModal = await openServiceEditor(page);
+    await serviceModal.getByRole('button', { name: 'Importar diccionario JSON' }).click();
+    const importDialog = page.getByRole('dialog', { name: 'Importar diccionario de servicios' });
+    await importDialog.locator('#service-dictionary-file').setInputFiles({
+      name: 't5-edge-dictionary.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({
+        schemaVersion: '1.0',
+        dictionary: {
+          id: 't5-edge-dictionary',
+          name: 'Diccionario E2E T5',
+          kind: 'optional-general-template',
+          language: 'es',
+          autoload: false,
+          visibility: 'product',
+          description: 'Servicios para verificar la composición T5.'
+        },
+        services: [
+          {
+            code: 'SENCHACURVA',
+            name: 'ENCHAPE CURVO',
+            description: 'Enchape curvo.',
+            aliases: ['sencha curva'],
+            chargeType: 'unidad',
+            measurementBasis: 'unit',
+            active: true,
+            requiresReview: false,
+            planProfile: {
+              scope: 'outer-contour',
+              mode: 'selectable',
+              geometries: [
+                {
+                  id: 'rounded-corners',
+                  label: 'Esquinas redondeadas',
+                  primitive: 'rounded-corners',
+                  parameters: [
+                    { id: 'radius', label: 'Radio', kind: 'radius', unit: 'mm', required: true }
+                  ]
+                },
+                {
+                  id: 'chamfer',
+                  label: 'Chaflán',
+                  primitive: 'chamfer',
+                  parameters: [
+                    { id: 'size', label: 'Tamaño', kind: 'length', unit: 'mm', required: true }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            code: 'CSCURVA1',
+            name: 'CURVA',
+            description: 'Curva.',
+            aliases: ['curva'],
+            chargeType: 'unidad',
+            measurementBasis: 'unit',
+            active: true,
+            requiresReview: false,
+            planProfile: {
+              scope: 'surface',
+              mode: 'selectable',
+              geometries: [
+                {
+                  id: 'circle',
+                  label: 'Círculo',
+                  primitive: 'circle',
+                  parameters: [
+                    { id: 'diameter', label: 'Diámetro', kind: 'diameter', unit: 'mm', required: true }
+                  ]
+                },
+                {
+                  id: 'chamfer',
+                  label: 'Chaflán',
+                  primitive: 'chamfer',
+                  parameters: [
+                    { id: 'size', label: 'Tamaño', kind: 'length', unit: 'mm', required: true }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            code: 'ENCHAPECANTO',
+            name: 'ENCHAPE MANUAL',
+            description: 'Tratamiento manual de cantos.',
+            aliases: ['canto manual'],
+            chargeType: 'unidad',
+            measurementBasis: 'selected-sides',
+            active: true,
+            requiresReview: false,
+            planProfile: {
+              scope: 'edge',
+              mode: 'selectable',
+              geometries: [
+                {
+                  id: 'edge-treatment',
+                  label: 'Tratamiento de canto',
+                  primitive: 'edge-treatment',
+                  parameters: []
+                }
+              ]
+            }
+          }
+        ]
+      }))
+    });
+    await expect(importDialog).toContainText('ENCHAPECANTO');
+    await importDialog.getByRole('button', { name: 'Confirmar y reemplazar catálogo' }).click();
+    await expect(importDialog).toBeHidden();
+    await closeServiceEditor(serviceModal);
+    await page.locator('#detalle-0').fill('base D1-005 pieza sencha curva + curva + canto manual');
 
     let editor = await openPlanEditor(page);
     const editorZIndex = await editor.evaluate((element) => Number(getComputedStyle(element).zIndex));
@@ -304,8 +417,21 @@ test.describe('ADN browser workflows', () => {
 
     await expect(serviceSelect).toHaveValue('operation-1');
     await expect(serviceSelect.locator('option:checked')).toHaveText('SENCHACURVA');
+    await editor.getByRole('button', { name: /crear contorno de pieza/i }).click();
+    const contourEditor = editor.getByTestId('piece-contour-editor');
+    await contourEditor.getByLabel('Forma de la pieza').selectOption('l-shape');
+    await contourEditor.getByRole('spinbutton', { name: /ancho del recorte/i }).fill('180');
+    await contourEditor.getByRole('spinbutton', { name: /profundidad del recorte/i }).fill('120');
+    await contourEditor.getByRole('button', { name: /guardar contorno/i }).click();
+
     await geometrySelect.selectOption('rounded-corners');
     await editor.getByLabel('Radio (mm)').fill('37');
+    await expect(editor.getByRole('group', { name: /líneas de canto para tratamiento de borde/i })).toHaveCount(0);
+
+    await serviceSelect.selectOption({ label: 'ENCHAPECANTO' });
+    const edgeGroup = editor.getByRole('group', { name: /líneas de canto para tratamiento de borde/i });
+    await edgeGroup.getByLabel(/segmento s-2/i).check();
+    await expect(editor.getByRole('button', { name: 'Aplicar plano' })).toBeEnabled();
 
     await serviceSelect.selectOption({ label: 'CSCURVA1' });
     await geometrySelect.selectOption('circle');
@@ -323,14 +449,21 @@ test.describe('ADN browser workflows', () => {
     editor = await openPlanEditor(page);
     await expect(editor.locator('svg')).toHaveAttribute('data-piece-length-mm', '800');
     await expect(editor.locator('svg')).toHaveAttribute('data-piece-width-mm', '300');
+    await expect(editor.locator('[data-testid="service-plan-piece-contour"]')).toHaveCount(1);
     await expect(editor.locator('[data-testid="service-plan-geometry-rounded-corners"]')).toHaveCount(1);
+    await expect(editor.locator('[data-testid="service-plan-geometry-circle"]')).toHaveCount(1);
+    await expect(editor.locator('[data-testid="service-plan-edge-selection"]')).toHaveCount(1);
     await expect(editor.locator('[data-radius-mm="37"]')).toHaveCount(1);
 
+    await editor.locator('select').first().selectOption({ label: 'ENCHAPECANTO' });
+    await expect(editor.getByRole('group', { name: /líneas de canto para tratamiento de borde/i })).toBeVisible();
+    await expect(editor.getByLabel(/segmento s-2/i)).toBeChecked();
     await editor.locator('select').first().selectOption({ label: 'CSCURVA1' });
     await expect(editor.getByRole('combobox', { name: 'Geometría' })).toHaveValue('circle');
     await expect(editor.getByLabel('Diámetro (mm)')).toHaveValue('120');
     await editor.locator('select').first().selectOption({ label: 'SENCHACURVA' });
     await expect(editor.getByRole('combobox', { name: 'Geometría' })).toHaveValue('rounded-corners');
+    await expect(editor.getByRole('group', { name: /líneas de canto para tratamiento de borde/i })).toHaveCount(0);
 
     const downloadPromise = page.waitForEvent('download');
     await editor.getByRole('button', { name: 'Descargar SVG' }).click();
@@ -353,8 +486,9 @@ test.describe('ADN browser workflows', () => {
     expect(svg).toContain('800 mm');
     expect(svg).toContain('300 mm');
     expect((svg.match(/data-geometry-primitive="rounded-corners"/g) || [])).toHaveLength(1);
+    expect((svg.match(/data-geometry-primitive="circle"/g) || [])).toHaveLength(1);
+    expect((svg.match(/data-testid="service-plan-edge-selection-s-2"/g) || [])).toHaveLength(1);
     expect(svg).toContain('data-radius-mm="37"');
-    expect(svg).not.toContain('data-geometry-primitive="circle"');
     expect(svg).not.toMatch(/<html|<body|<script|<link/i);
     expect(svg).not.toMatch(/(?:href|xlink:href)="https?:/i);
     await expect(editor.getByRole('status')).toContainText('SVG descargado.');

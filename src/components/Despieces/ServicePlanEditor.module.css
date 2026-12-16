@@ -139,7 +139,8 @@
   border-radius: 8px;
 }
 
-.units legend {
+.units legend,
+.edgeTargets legend {
   padding: 0 5px;
   color: #667085;
   font-size: 12px;
@@ -149,6 +150,33 @@
   display: flex;
   align-items: center;
   gap: 5px;
+}
+
+.edgeTargets {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0 0;
+  padding: 12px;
+  border: 1px solid #d7dde7;
+  border-radius: 8px;
+}
+
+.edgeTargetList {
+  display: grid;
+  gap: 8px;
+}
+
+.edgeTarget {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+
+.edgeHelp {
+  margin: 0;
+  color: #667085;
+  font-size: 12px;
 }
 
 .field {

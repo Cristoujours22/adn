@@ -53,6 +53,18 @@ describe('ServicePlanCanvas', () => {
     expect(canvas).not.toHaveTextContent('A company-specific service name');
   });
 
+  test('preserves the explicit single-operation canvas contract without a plan wrapper', () => {
+    render(
+      <ServicePlanCanvas
+        piece={{ lengthMm: 600, widthMm: 600 }}
+        operation={{ primitive: 'circle', parameters: { diameter: 120 } }}
+      />
+    );
+
+    expect(screen.getAllByTestId('service-plan-operation-layer')).toHaveLength(1);
+    expect(screen.getByTestId('service-plan-geometry-circle')).toBeInTheDocument();
+  });
+
   test('keeps internal circle geometry finite for extreme aspect ratios', () => {
     render(
       <ServicePlanCanvas
@@ -81,6 +93,27 @@ describe('ServicePlanCanvas', () => {
       expect(screen.getByTestId(`service-plan-geometry-${primitive}`)).toBeInTheDocument();
     }
   );
+
+  test('renders a compact historical geometry definition after its reusable profile is gone', () => {
+    render(
+      <ServicePlanCanvas
+        piece={{ lengthMm: 600, widthMm: 400 }}
+        operation={{
+          id: 'historical-operation',
+          geometryId: 'legacy-rounded',
+          geometryDefinition: {
+            id: 'legacy-rounded',
+            label: 'Radio histórico',
+            primitive: 'rounded-corners',
+            parameters: []
+          },
+          parameters: { radius: 80 }
+        }}
+      />
+    );
+
+    expect(screen.getByTestId('service-plan-geometry-rounded-corners')).toBeInTheDocument();
+  });
 
   test('renders a full circle as the exterior contour when declared by the profile scope', () => {
     render(
@@ -117,6 +150,52 @@ describe('ServicePlanCanvas', () => {
     );
 
     expect(screen.getByRole('status')).toHaveTextContent(/círculo exterior.*largo y ancho iguales/i);
+  });
+
+  test('renders every configured service and selected edge target over the real contour at once', () => {
+    render(
+      <ServicePlanCanvas
+        plan={{
+          piece: { lengthMm: 600, widthMm: 400, contourSnapshot: lContour },
+          groups: [{
+            operations: [
+              {
+                id: 'operation-curve',
+                serviceId: 'CURVE',
+                geometryId: 'rounded-corners',
+                parameters: { radius: 80 },
+                planProfile: {
+                  geometries: [{ id: 'rounded-corners', primitive: 'rounded-corners' }]
+                }
+              },
+              {
+                id: 'operation-edge',
+                serviceId: 'ENCHAPE',
+                geometryId: 'edge-treatment',
+                edgeTargets: ['s-2', 's-4'],
+                planProfile: {
+                  scope: 'edge',
+                  geometries: [{ id: 'edge-treatment', primitive: 'edge-treatment' }]
+                }
+              }
+            ]
+          }]
+        }}
+      />
+    );
+
+    const canvas = screen.getByRole('img', { name: /plano cad de pieza/i });
+    expect(screen.getByTestId('service-plan-piece-contour')).toBeInTheDocument();
+    expect(screen.getByTestId('service-plan-geometry-rounded-corners')).toBeInTheDocument();
+    expect(screen.getAllByTestId('service-plan-edge-selection')).toHaveLength(2);
+    expect(screen.getByTestId('service-plan-edge-selection-s-2')).toHaveAttribute(
+      'data-service-operation-id',
+      'operation-edge'
+    );
+    expect(screen.getByTestId('service-plan-edge-selection-s-4')).toBeInTheDocument();
+    expect(canvas.innerHTML.indexOf('service-plan-piece-contour')).toBeLessThan(
+      canvas.innerHTML.indexOf('service-plan-geometry-rounded-corners')
+    );
   });
 
   test('resolves a selected primitive from a declarative plan profile', () => {
