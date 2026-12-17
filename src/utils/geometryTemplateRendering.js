@@ -191,7 +191,7 @@ const renderPieceContour = (template, frame, widthMm, heightMm, viewport) => {
 };
 
 const createRoundedPath = (frame, radius) => {
-  const { x, y, width, height, right, bottom } = frame;
+  const { x, y, right, bottom } = frame;
   return [
     `M ${format(x + radius)} ${format(y)}`,
     `H ${format(right - radius)}`,
@@ -207,7 +207,7 @@ const createRoundedPath = (frame, radius) => {
 };
 
 const createChamferPath = (frame, size) => {
-  const { x, y, width, height, right, bottom } = frame;
+  const { x, y, right, bottom } = frame;
   return [
     `M ${format(x + size)} ${format(y)}`,
     `H ${format(right - size)}`,

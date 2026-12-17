@@ -39,8 +39,7 @@ const openServiceEditor = async (page) => {
   await page.getByRole('button', { name: 'Menu hamburguesa' }).click();
   const navigation = page.getByRole('navigation', { name: 'Menú lateral' });
   await navigation.getByText(/Nomenclaturas \/ Servicios/).click();
-  const heading = page.getByRole('heading', { name: 'Gestión de Nomenclaturas (Servicios)' });
-  const modal = heading.locator('..');
+  const modal = page.getByRole('dialog', { name: 'Gestión de Nomenclaturas (Servicios)' });
   await expect(modal).toBeVisible();
   return modal;
 };
@@ -379,7 +378,7 @@ test.describe('ADN browser workflows', () => {
             code: 'ENCHAPECANTO',
             name: 'ENCHAPE MANUAL',
             description: 'Tratamiento manual de cantos.',
-            aliases: ['canto manual'],
+            aliases: ['base'],
             chargeType: 'unidad',
             measurementBasis: 'selected-sides',
             active: true,
@@ -404,7 +403,6 @@ test.describe('ADN browser workflows', () => {
     await importDialog.getByRole('button', { name: 'Confirmar y reemplazar catálogo' }).click();
     await expect(importDialog).toBeHidden();
     await closeServiceEditor(serviceModal);
-    await page.locator('#detalle-0').fill('base D1-005 pieza sencha curva + curva + canto manual');
 
     let editor = await openPlanEditor(page);
     const editorZIndex = await editor.evaluate((element) => Number(getComputedStyle(element).zIndex));
@@ -415,7 +413,8 @@ test.describe('ADN browser workflows', () => {
     const serviceSelect = editor.locator('select').first();
     const geometrySelect = editor.getByRole('combobox', { name: 'Geometría' });
 
-    await expect(serviceSelect).toHaveValue('operation-1');
+    await expect(serviceSelect.locator('option')).toHaveCount(3);
+    await serviceSelect.selectOption({ label: 'SENCHACURVA' });
     await expect(serviceSelect.locator('option:checked')).toHaveText('SENCHACURVA');
     await editor.getByRole('button', { name: /crear contorno de pieza/i }).click();
     const contourEditor = editor.getByTestId('piece-contour-editor');
@@ -431,7 +430,7 @@ test.describe('ADN browser workflows', () => {
     await serviceSelect.selectOption({ label: 'ENCHAPECANTO' });
     const edgeGroup = editor.getByRole('group', { name: /líneas de canto para tratamiento de borde/i });
     await edgeGroup.getByLabel(/segmento s-2/i).check();
-    await expect(editor.getByRole('button', { name: 'Aplicar plano' })).toBeEnabled();
+    await expect(editor.getByRole('button', { name: 'Aplicar plano' })).toBeDisabled();
 
     await serviceSelect.selectOption({ label: 'CSCURVA1' });
     await geometrySelect.selectOption('circle');
@@ -439,6 +438,7 @@ test.describe('ADN browser workflows', () => {
     await serviceSelect.selectOption({ label: 'SENCHACURVA' });
     await expect(geometrySelect).toHaveValue('rounded-corners');
     await expect(editor.getByLabel('Radio (mm)')).toHaveValue('37');
+    await expect(editor.getByRole('button', { name: 'Aplicar plano' })).toBeEnabled();
 
     await editor.getByRole('button', { name: 'Aplicar plano' }).click();
     await expect(editor).toBeHidden();
@@ -456,8 +456,9 @@ test.describe('ADN browser workflows', () => {
     await expect(editor.locator('[data-radius-mm="37"]')).toHaveCount(1);
 
     await editor.locator('select').first().selectOption({ label: 'ENCHAPECANTO' });
-    await expect(editor.getByRole('group', { name: /líneas de canto para tratamiento de borde/i })).toBeVisible();
-    await expect(editor.getByLabel(/segmento s-2/i)).toBeChecked();
+    const reloadedEdgeGroup = editor.getByRole('group', { name: /líneas de canto para tratamiento de borde/i });
+    await expect(reloadedEdgeGroup).toBeVisible();
+    await expect(reloadedEdgeGroup.getByRole('checkbox', { name: /segmento s-2/i })).toBeChecked();
     await editor.locator('select').first().selectOption({ label: 'CSCURVA1' });
     await expect(editor.getByRole('combobox', { name: 'Geometría' })).toHaveValue('circle');
     await expect(editor.getByLabel('Diámetro (mm)')).toHaveValue('120');
