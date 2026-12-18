@@ -1,0 +1,84 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function ownsUserCollection(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function hasTemplateKeys() {
+      return request.resource.data.keys().hasOnly([
+        'id',
+        'schemaVersion',
+        'templateVersion',
+        'name',
+        'kind',
+        'payload',
+        'ownerId'
+      ])
+      && request.resource.data.keys().hasAll([
+        'id',
+        'schemaVersion',
+        'templateVersion',
+        'name',
+        'kind',
+        'payload',
+        'ownerId'
+      ]);
+    }
+
+    function hasSupportedTemplateShape(templateId) {
+      return hasTemplateKeys()
+        && request.resource.data.id is string
+        && request.resource.data.id == templateId
+        && request.resource.data.ownerId is string
+        && request.resource.data.schemaVersion is int
+        && request.resource.data.schemaVersion == 1
+        && request.resource.data.templateVersion is int
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 160
+        && request.resource.data.kind in [
+          'piece-contour',
+          'service-geometry',
+          'edge-treatment'
+        ]
+        && request.resource.data.payload is map;
+    }
+
+    function canCreateTemplate(uid, templateId) {
+      return ownsUserCollection(uid)
+        && hasSupportedTemplateShape(templateId)
+        && request.resource.data.ownerId == uid
+        && request.resource.data.templateVersion == 1;
+    }
+
+    function canUpdateTemplate(uid, templateId) {
+      return ownsUserCollection(uid)
+        && hasSupportedTemplateShape(templateId)
+        && resource.data.id == templateId
+        && resource.data.ownerId == uid
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.templateVersion is int
+        && resource.data.templateVersion is int
+        && request.resource.data.templateVersion == resource.data.templateVersion + 1;
+    }
+
+    // Preserve the authenticated baseline for every existing and future top-level
+    // collection except the private template namespace below.
+    match /{collection}/{document=**} {
+      allow read, write: if signedIn() && collection != 'userGeometryTemplates';
+    }
+
+    match /userGeometryTemplates/{uid}/templates/{templateId} {
+      allow read, delete: if ownsUserCollection(uid);
+      allow create: if canCreateTemplate(uid, templateId);
+      allow update: if canUpdateTemplate(uid, templateId);
+    }
+  }
+}
