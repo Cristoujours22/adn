@@ -1,12 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import CadGeometryTemplateEditor from './CadGeometryTemplateEditor';
 import styles from './ServiceNomenclaturesModal.module.css';
-
-const EMPTY_TEMPLATE_DRAFT = {
-  name: '',
-  primitive: 'circle',
-  parameterKey: 'radiusMm',
-  parameterValue: ''
-};
 
 const parameterKeyForPrimitive = (primitive) => {
   if (primitive === 'rounded-corners') return 'radiusMm';
@@ -14,25 +8,26 @@ const parameterKeyForPrimitive = (primitive) => {
   return 'radiusMm';
 };
 
-const templateDraftFromRecord = (template) => {
+const templateDetailsFromCanonical = (template) => {
   const primitive = template?.payload?.primitive || 'circle';
   const parameters = template?.payload?.parameters || {};
   const parameterKey = primitive === 'circle'
     ? (parameters.radiusMm !== undefined ? 'radiusMm' : 'diameterMm')
     : parameterKeyForPrimitive(primitive);
-  const value = parameters[parameterKey] ?? parameters.radiusMm ?? parameters.sizeMm ?? '';
   return {
-    name: template?.name || '',
+    name: String(template?.name || '').trim(),
     primitive,
     parameterKey,
-    parameterValue: value === '' ? '' : String(value)
+    parameterValue: parameters[parameterKey]
   };
 };
 
-const parameterLabel = (parameterKey) => {
-  if (parameterKey === 'diameterMm') return 'Diámetro en mm';
-  if (parameterKey === 'sizeMm') return 'Tamaño en mm';
-  return 'Radio en mm';
+const templateDraftFromRecord = (template) => {
+  const details = templateDetailsFromCanonical(template);
+  return {
+    ...details,
+    parameterValue: details.parameterValue === undefined ? '' : String(details.parameterValue)
+  };
 };
 
 const serviceName = (service) => service?.nombreOriginal || service?.name || '';
@@ -51,6 +46,7 @@ const ServiceNomenclaturesModal = ({
   templatesWarning = '',
   templateActionError = '',
   templateSaving = false,
+  templateSessionKey = null,
   onRetryTemplates,
   onClose,
   onOpenServiceDictionaryImport,
@@ -71,13 +67,36 @@ const ServiceNomenclaturesModal = ({
 }) => {
   const [templateMode, setTemplateMode] = useState('library');
   const [templateBeingEdited, setTemplateBeingEdited] = useState(null);
-  const [templateDraft, setTemplateDraft] = useState(EMPTY_TEMPLATE_DRAFT);
   const [templateFormError, setTemplateFormError] = useState('');
+  const [templateSubmissionPending, setTemplateSubmissionPending] = useState(false);
   const [pendingDeleteId, setPendingDeleteId] = useState(null);
   const dialogRef = useRef(null);
   const previouslyFocusedElementRef = useRef(null);
   const onCloseRef = useRef(onClose);
+  const templateModeRef = useRef(templateMode);
+  const templateSubmissionIdRef = useRef(0);
+  const templateSubmissionPendingRef = useRef(false);
+  const templateSubmissionExpectationRef = useRef(null);
+  const templateSavingObservedRef = useRef(Boolean(templateSaving));
+  const templateSessionKeyRef = useRef(templateSessionKey);
+  const isMountedRef = useRef(true);
   onCloseRef.current = onClose;
+  templateModeRef.current = templateMode;
+
+  const cancelTemplateEdit = () => {
+    templateSubmissionIdRef.current += 1;
+    templateSubmissionPendingRef.current = false;
+    templateSubmissionExpectationRef.current = null;
+    templateSavingObservedRef.current = false;
+    setTemplateSubmissionPending(false);
+    setTemplateMode('library');
+    setTemplateBeingEdited(null);
+    setTemplateFormError('');
+  };
+
+  useEffect(() => () => {
+    isMountedRef.current = false;
+  }, []);
 
   useEffect(() => {
     const restoreFocus = () => {
@@ -103,7 +122,11 @@ const ServiceNomenclaturesModal = ({
     const handleDocumentKeyDown = (event) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        onCloseRef.current?.();
+        if (templateModeRef.current !== 'library') {
+          cancelTemplateEdit();
+        } else {
+          onCloseRef.current?.();
+        }
         return;
       }
       if (event.key !== 'Tab') return;
@@ -140,13 +163,54 @@ const ServiceNomenclaturesModal = ({
 
   useEffect(() => {
     if (!isOpen) {
+      templateSubmissionIdRef.current += 1;
+      templateSubmissionPendingRef.current = false;
+      templateSubmissionExpectationRef.current = null;
+      templateSavingObservedRef.current = false;
+      setTemplateSubmissionPending(false);
       setTemplateMode('library');
       setTemplateBeingEdited(null);
-      setTemplateDraft(EMPTY_TEMPLATE_DRAFT);
       setTemplateFormError('');
       setPendingDeleteId(null);
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    if (templateSessionKeyRef.current === templateSessionKey) return;
+
+    templateSessionKeyRef.current = templateSessionKey;
+    templateSubmissionIdRef.current += 1;
+    templateSubmissionPendingRef.current = false;
+    templateSubmissionExpectationRef.current = null;
+    templateSavingObservedRef.current = false;
+    setTemplateSubmissionPending(false);
+    setTemplateFormError('');
+    setPendingDeleteId(null);
+  }, [templateSessionKey]);
+
+  if (templateSaving) templateSavingObservedRef.current = true;
+
+  useEffect(() => {
+    if (templateSaving || !templateSavingObservedRef.current || !templateSubmissionPendingRef.current) return;
+    if (templateActionError) return;
+
+    const expectation = templateSubmissionExpectationRef.current;
+    const savedTemplate = expectation?.mode === 'edit'
+      ? templates.some((template) => (
+        template.id === expectation.canonical.id
+        && template.name === expectation.canonical.name
+        && JSON.stringify(template.payload) === JSON.stringify(expectation.canonical.payload)
+      ))
+      : templates.some((template) => (
+        template.name === expectation?.canonical?.name
+        && JSON.stringify(template.payload) === JSON.stringify(expectation?.canonical?.payload)
+      ));
+
+    if (!savedTemplate) {
+      templateSubmissionPendingRef.current = false;
+      setTemplateSubmissionPending(false);
+    }
+  }, [isOpen, templateActionError, templateSaving, templates]);
 
   const filteredServices = useMemo(() => {
     const term = String(searchTerm || '').toLowerCase();
@@ -160,7 +224,6 @@ const ServiceNomenclaturesModal = ({
 
   const beginCreateTemplate = () => {
     setTemplateBeingEdited(null);
-    setTemplateDraft(EMPTY_TEMPLATE_DRAFT);
     setTemplateFormError('');
     setPendingDeleteId(null);
     setTemplateMode('create');
@@ -168,70 +231,67 @@ const ServiceNomenclaturesModal = ({
 
   const beginEditTemplate = (template) => {
     setTemplateBeingEdited(template);
-    setTemplateDraft(templateDraftFromRecord(template));
     setTemplateFormError('');
     setPendingDeleteId(null);
     setTemplateMode('edit');
   };
 
-  const cancelTemplateEdit = () => {
-    setTemplateMode('library');
-    setTemplateBeingEdited(null);
-    setTemplateDraft(EMPTY_TEMPLATE_DRAFT);
+  const handleEditorSave = async (canonicalTemplate) => {
+    if (templateSubmissionPendingRef.current) return;
+
+    const mode = templateModeRef.current;
+    const templateBeingSaved = templateBeingEdited;
+    const submissionSessionKey = templateSessionKey;
+    const details = templateDetailsFromCanonical(canonicalTemplate);
+    const submissionId = templateSubmissionIdRef.current + 1;
+    templateSubmissionIdRef.current = submissionId;
+    templateSubmissionExpectationRef.current = { mode, canonical: canonicalTemplate };
+    templateSavingObservedRef.current = Boolean(templateSaving);
+    templateSubmissionPendingRef.current = true;
+    setTemplateSubmissionPending(true);
     setTemplateFormError('');
-  };
 
-  const updateTemplateDraft = (field, value) => {
-    setTemplateDraft((current) => {
-      if (field === 'primitive') {
-        return {
-          ...current,
-          primitive: value,
-          parameterKey: value === 'circle' ? current.parameterKey : parameterKeyForPrimitive(value)
-        };
-      }
-      return { ...current, [field]: value };
-    });
-    setTemplateFormError('');
-  };
-
-  const submitTemplate = async (event) => {
-    event.preventDefault();
-    const name = String(templateDraft.name || '').trim();
-    const parameterValue = Number(templateDraft.parameterValue);
-    if (!name) {
-      setTemplateFormError('Escribe un nombre para la plantilla.');
-      return;
-    }
-    if (!Number.isFinite(parameterValue) || parameterValue <= 0) {
-      setTemplateFormError('Indica un parámetro físico positivo en milímetros.');
-      return;
-    }
-
-    const details = {
-      name,
-      primitive: templateDraft.primitive,
-      parameterKey: templateDraft.parameterKey,
-      parameterValue
-    };
     try {
-      if (templateMode === 'edit') {
+      let result;
+      if (mode === 'edit') {
         if (typeof onSaveTemplate !== 'function') {
           throw new Error('La operación de edición no está disponible.');
         }
-        await onSaveTemplate(templateBeingEdited, details);
+        result = onSaveTemplate(templateBeingSaved, details);
       } else {
         if (typeof onCreateTemplate !== 'function') {
           throw new Error('La operación de creación no está disponible.');
         }
-        await onCreateTemplate(details);
+        result = onCreateTemplate(details);
       }
+      if (result && typeof result.then === 'function') await result;
+
+      if (
+        !isMountedRef.current
+        || submissionId !== templateSubmissionIdRef.current
+        || templateSessionKeyRef.current !== submissionSessionKey
+      ) return;
       setTemplateMode('library');
       setTemplateBeingEdited(null);
-      setTemplateDraft(EMPTY_TEMPLATE_DRAFT);
       setTemplateFormError('');
     } catch (error) {
-      setTemplateFormError(error.message || 'No se pudo guardar la plantilla.');
+      if (
+        isMountedRef.current
+        && submissionId === templateSubmissionIdRef.current
+        && templateSessionKeyRef.current === submissionSessionKey
+      ) {
+        setTemplateFormError(error.message || 'No se pudo guardar la plantilla.');
+      }
+    } finally {
+      if (
+        isMountedRef.current
+        && submissionId === templateSubmissionIdRef.current
+        && templateSessionKeyRef.current === submissionSessionKey
+      ) {
+        templateSubmissionPendingRef.current = false;
+        templateSavingObservedRef.current = false;
+        setTemplateSubmissionPending(false);
+      }
     }
   };
 
@@ -383,43 +443,17 @@ const ServiceNomenclaturesModal = ({
             {templatesWarning && <p className={styles.warning} role="status">{templatesWarning}</p>}
 
             {templateMode !== 'library' && (
-              <form className={styles.templateForm} onSubmit={submitTemplate}>
-                <div className={styles.formGrid}>
-                  <label className={styles.field} htmlFor="template-name">
-                    <span>Nombre de la plantilla</span>
-                    <input id="template-name" type="text" value={templateDraft.name} onChange={(event) => updateTemplateDraft('name', event.target.value)} autoFocus />
-                  </label>
-                  <label className={styles.field} htmlFor="template-primitive">
-                    <span>Primitiva</span>
-                    <select id="template-primitive" value={templateDraft.primitive} onChange={(event) => updateTemplateDraft('primitive', event.target.value)}>
-                      <option value="circle">Círculo</option>
-                      <option value="rounded-corners">Esquinas redondeadas</option>
-                      <option value="chamfer">Chaflán</option>
-                    </select>
-                  </label>
-                  {templateDraft.primitive === 'circle' && (
-                    <label className={styles.field} htmlFor="template-parameter-kind">
-                      <span>Medida física</span>
-                      <select id="template-parameter-kind" value={templateDraft.parameterKey} onChange={(event) => updateTemplateDraft('parameterKey', event.target.value)}>
-                        <option value="radiusMm">Radio</option>
-                        <option value="diameterMm">Diámetro</option>
-                      </select>
-                    </label>
-                  )}
-                  <label className={styles.field} htmlFor="template-parameter-value">
-                    <span>{parameterLabel(templateDraft.parameterKey)}</span>
-                    <input id="template-parameter-value" type="number" min="0.001" step="any" value={templateDraft.parameterValue} onChange={(event) => updateTemplateDraft('parameterValue', event.target.value)} />
-                  </label>
-                </div>
-                <p className={styles.help}>El registro se guarda con schema/version/owner y un único parámetro físico compatible.</p>
-                {templateFormError && !templateActionError && <p className={styles.alert} role="alert">{templateFormError}</p>}
-                <div className={styles.actionRow}>
-                  <button type="submit" className={styles.primaryButton} disabled={templateSaving}>
-                    {templateSaving ? 'Guardando…' : templateMode === 'edit' ? 'Guardar cambios de plantilla' : 'Guardar nueva plantilla'}
-                  </button>
-                  <button type="button" className={styles.secondaryButton} onClick={cancelTemplateEdit}>Cancelar plantilla</button>
-                </div>
-              </form>
+              <div className={styles.templateEditor}>
+                <CadGeometryTemplateEditor
+                  initialTemplate={templateBeingEdited}
+                  errorMessage={templateFormError && !templateActionError ? templateFormError : ''}
+                  saving={templateSaving || templateSubmissionPending}
+                  saveLabel={templateMode === 'edit' ? 'Guardar cambios de plantilla' : 'Guardar nueva plantilla'}
+                  cancelLabel="Cancelar plantilla"
+                  onSave={handleEditorSave}
+                  onCancel={cancelTemplateEdit}
+                />
+              </div>
             )}
 
             {templatesLoading && <p className={styles.emptyState}>Cargando plantillas privadas…</p>}

@@ -2157,6 +2157,7 @@ const ModeloDespiece = () => {
         templatesWarning={geometryTemplatesWarning}
         templateActionError={geometryTemplateActionError}
         templateSaving={geometryTemplateSaving}
+        templateSessionKey={currentUser?.uid || null}
         onRetryTemplates={() => loadGeometryTemplates()}
         onClose={handleCloseNomenclaturesModal}
         onOpenServiceDictionaryImport={handleOpenServiceDictionaryImport}

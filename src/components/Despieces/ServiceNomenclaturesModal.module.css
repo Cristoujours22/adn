@@ -271,12 +271,8 @@ a:focus-visible {
   font-weight: 800;
 }
 
-.templateForm {
+.templateEditor {
   margin-top: 14px;
-  padding: 14px;
-  border: 1px solid #a8d0cc;
-  border-radius: 10px;
-  background: #f1fbfa;
 }
 
 .templateList,
