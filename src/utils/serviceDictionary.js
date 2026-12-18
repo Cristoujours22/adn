@@ -40,6 +40,8 @@ const SUPPORTED_MEASUREMENT_BASES = [
   'max-dimension-600'
 ];
 
+const GEOMETRY_TEMPLATE_ID_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,127})$/;
+
 export const SUPPORTED_PLAN_SCOPES = [
   'outer-contour',
   'internal-contour',
@@ -319,6 +321,18 @@ const validateService = (service, serviceIndex, errors) => {
     validatePlanProfile(service.planProfile, path, errors);
   }
 
+  if (hasOwn(service, 'geometryTemplateId') && (
+    typeof service.geometryTemplateId !== 'string'
+    || !GEOMETRY_TEMPLATE_ID_PATTERN.test(service.geometryTemplateId)
+  )) {
+    addError(
+      errors,
+      'invalid-value',
+      `${path}.geometryTemplateId`,
+      `El identificador de geometría opcional de "${path}" no es válido.`
+    );
+  }
+
   if (
     typeof service.measurementBasis === 'string'
     && !SUPPORTED_MEASUREMENT_BASES.includes(service.measurementBasis)
@@ -454,6 +468,9 @@ export const normalizeDictionaryService = (service) => {
     description: service.description,
     measurementBasis: service.measurementBasis,
     requiresReview: service.requiresReview,
+    ...(typeof service.geometryTemplateId === 'string' && service.geometryTemplateId.trim()
+      ? { geometryTemplateId: service.geometryTemplateId.trim() }
+      : {}),
     ...(isRecord(service.planProfile) ? { planProfile: normalizePlanProfile(service.planProfile) } : {})
   };
 };
