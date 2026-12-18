@@ -188,6 +188,7 @@ const ServicePlanEditor = ({
   const closeButtonRef = useRef(null);
   const contourTriggerRef = useRef(null);
   const canvasRef = useRef(null);
+  const dialogRef = useRef(null);
 
   useEffect(() => {
     if (!isOpen || !plan) return;
@@ -203,18 +204,40 @@ const ServicePlanEditor = ({
 
   useEffect(() => {
     if (!isOpen) return undefined;
-    const handleEscape = (event) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      if (isContourEditorOpen) {
-        setIsContourEditorOpen(false);
-        requestAnimationFrame(() => contourTriggerRef.current?.focus());
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleDialogKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (isContourEditorOpen) {
+          setIsContourEditorOpen(false);
+          requestAnimationFrame(() => contourTriggerRef.current?.focus());
+          return;
+        }
+        onClose?.();
         return;
       }
-      onClose?.();
+      if (event.key !== 'Tab') return;
+      const focusable = Array.from(dialogRef.current?.querySelectorAll(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      ) || []);
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || !dialogRef.current?.contains(active))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
-    document.addEventListener('keydown', handleEscape);
-    return () => document.removeEventListener('keydown', handleEscape);
+    document.addEventListener('keydown', handleDialogKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', handleDialogKeyDown);
+    };
   }, [isContourEditorOpen, isOpen, onClose]);
 
   const selectedGroup = getSelectedGroup(draft, selectedGroupId);
@@ -380,12 +403,19 @@ const ServicePlanEditor = ({
   };
 
   return (
-    <aside
-      aria-label={title}
-      aria-modal="false"
-      className={styles.drawer}
-      role="dialog"
-    >
+    <>
+      <div
+        aria-hidden="true"
+        className={styles.backdrop}
+        data-testid="service-plan-modal-backdrop"
+      />
+      <aside
+        aria-label={title}
+        aria-modal="true"
+        className={styles.drawer}
+        ref={dialogRef}
+        role="dialog"
+      >
       <header className={styles.header}>
         <div>
           <p className={styles.eyebrow}>Plano de servicios</p>
@@ -624,7 +654,8 @@ const ServicePlanEditor = ({
           Aplicar plano
         </button>
       </footer>
-    </aside>
+      </aside>
+    </>
   );
 };
 

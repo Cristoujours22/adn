@@ -129,6 +129,34 @@ describe('ServicePlanEditor', () => {
     }));
   });
 
+  test('renders as a centered modal popup and contains keyboard focus', () => {
+    render(
+      <ServicePlanEditor
+        isOpen
+        plan={plan}
+        row={{ detalle: 'Divisor curva' }}
+        onApply={jest.fn()}
+        onClose={jest.fn()}
+      />
+    );
+
+    const dialog = screen.getByRole('dialog', { name: /plano de servicios/i });
+    const buttons = within(dialog).getAllByRole('button').filter((button) => !button.disabled);
+    const firstButton = buttons[0];
+    const lastButton = buttons[buttons.length - 1];
+
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(screen.getByTestId('service-plan-modal-backdrop')).toHaveAttribute('aria-hidden', 'true');
+
+    firstButton.focus();
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+    expect(lastButton).toHaveFocus();
+
+    lastButton.focus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(firstButton).toHaveFocus();
+  });
+
   test('opens and saves a legacy plan without a piece through an immutable piece object', () => {
     const legacyPlan = JSON.parse(JSON.stringify(plan));
     delete legacyPlan.piece;

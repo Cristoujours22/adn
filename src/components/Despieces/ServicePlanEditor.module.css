@@ -1,13 +1,27 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1590;
+  background: rgb(15 23 42 / 52%);
+  backdrop-filter: blur(2px);
+}
+
 .drawer {
   position: fixed;
-  inset: 0 0 0 auto;
+  top: 50%;
+  left: 50%;
   z-index: 1600;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
-  width: min(520px, 94vw);
-  border-left: 1px solid #d7dde7;
+  width: min(960px, calc(100vw - 32px));
+  height: min(880px, calc(100vh - 32px));
+  max-height: calc(100vh - 32px);
+  transform: translate(-50%, -50%);
+  overflow: hidden;
+  border: 1px solid #d7dde7;
+  border-radius: 14px;
   background: #fff;
-  box-shadow: -18px 0 50px rgb(23 32 51 / 18%);
+  box-shadow: 0 24px 72px rgb(15 23 42 / 32%);
   color: #172033;
 }
 
@@ -232,7 +246,10 @@
 
 @media (max-width: 640px) {
   .drawer {
-    width: 100vw;
+    width: calc(100vw - 24px);
+    height: calc(100vh - 24px);
+    max-height: calc(100vh - 24px);
+    border-radius: 12px;
   }
 
   .sectionHeading {
