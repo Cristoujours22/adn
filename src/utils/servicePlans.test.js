@@ -7,7 +7,8 @@ import {
   mergeIdenticalPlanGroups,
   normalizePieceContourSnapshot,
   splitPlanUnits,
-  synchronizeServicePlanWithRow
+  synchronizeServicePlanWithRow,
+  isEdgeTreatmentOperation
 } from './servicePlans';
 
 const services = [
@@ -473,5 +474,59 @@ describe('service plan instances', () => {
       [1, 2, 3],
       [4]
     ]);
+  });
+
+  test('classifies real edge scopes and edge primitives without exposing regular geometries', () => {
+    expect(isEdgeTreatmentOperation({ planProfile: { scope: 'edge' } })).toBe(true);
+    expect(isEdgeTreatmentOperation({ planProfile: { scope: 'internal-edge' } })).toBe(true);
+    expect(isEdgeTreatmentOperation({
+      planProfile: { scope: 'edge-treatment' },
+      edgeTargets: []
+    })).toBe(true);
+    expect(isEdgeTreatmentOperation({ planProfile: { scope: 'edge-treatment' } })).toBe(false);
+    expect(isEdgeTreatmentOperation({
+      planProfile: {
+        scope: 'outer-contour',
+        geometries: [{ id: 'rounded', primitive: 'rounded-corners' }]
+      },
+      geometryId: 'rounded'
+    })).toBe(false);
+    expect(isEdgeTreatmentOperation({
+      planProfile: {
+        scope: 'edge',
+        geometries: [{ id: 'edge-treatment', primitive: 'edge-treatment' }]
+      },
+      geometryId: 'edge-treatment'
+    })).toBe(true);
+  });
+
+  test('preserves edge targets and historical geometry when the reusable profile is unavailable', () => {
+    const saved = createServicePlanSeed(row({ cant: 1, detalle: 'Divisor curva' }), services);
+    const operation = saved.groups[0].operations[0];
+    operation.geometryId = 'rounded-corners';
+    operation.parameters = { radius: 80 };
+    operation.edgeTargets = ['s-2', 's-4'];
+
+    const compact = compactServicePlan(saved);
+    const synchronized = synchronizeServicePlanWithRow(
+      compact,
+      row({ cant: 1, detalle: 'Divisor curva' }),
+      [{ ...services[0], planProfile: undefined }]
+    );
+    const synchronizedOperation = synchronized.groups[0].operations[0];
+
+    expect(compact.groups[0].operations[0]).toEqual(expect.objectContaining({
+      edgeTargets: ['s-2', 's-4'],
+      geometryDefinition: services[0].planProfile.geometries[0]
+    }));
+    expect(synchronizedOperation).toEqual(expect.objectContaining({
+      geometryId: 'rounded-corners',
+      parameters: { radius: 80 },
+      edgeTargets: ['s-2', 's-4'],
+      geometryDefinition: services[0].planProfile.geometries[0]
+    }));
+    expect(synchronizedOperation.planProfile).toEqual({
+      geometries: [services[0].planProfile.geometries[0]]
+    });
   });
 });

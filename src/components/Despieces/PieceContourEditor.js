@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import GeometryTemplatePreview from './GeometryTemplatePreview';
 import { createGeometryTemplateId, INITIAL_TEMPLATE_VERSION, MAX_PHYSICAL_PARAMETER_MM, TEMPLATE_SCHEMA_VERSION, validateGeometryTemplate } from '../../utils/geometryTemplates';
 import styles from './PieceContourEditor.module.css';
@@ -135,7 +135,27 @@ const boundedPreviewValue = (value, dimension) => {
 };
 const PieceContourEditor = (props) => {
   const source = getSource(props);
-  const dimensions = getDimensions(props);
+  const dimensions = useMemo(() => getDimensions({
+    lengthMm: props.lengthMm,
+    physicalLengthMm: props.physicalLengthMm,
+    pieceLengthMm: props.pieceLengthMm,
+    longMm: props.longMm,
+    widthMm: props.widthMm,
+    physicalWidthMm: props.physicalWidthMm,
+    physicalHeightMm: props.physicalHeightMm,
+    pieceWidthMm: props.pieceWidthMm,
+    heightMm: props.heightMm
+  }), [
+    props.lengthMm,
+    props.physicalLengthMm,
+    props.pieceLengthMm,
+    props.longMm,
+    props.widthMm,
+    props.physicalWidthMm,
+    props.physicalHeightMm,
+    props.pieceWidthMm,
+    props.heightMm
+  ]);
   const [editor, setEditor] = useState(() => readInitialState(source, dimensions, props.name));
   const [lastSource, setLastSource] = useState(source);
   const previousDimensions = useRef(dimensions);
@@ -149,7 +169,7 @@ const PieceContourEditor = (props) => {
       setEditor(readInitialState(source, dimensions, props.name));
       setLastSource(source);
     }
-  }, [dimensions.length, dimensions.width, lastSource, props.name, source]);
+  }, [dimensions, lastSource, props.name, source]);
   useEffect(() => {
     const previous = previousDimensions.current;
     if (previous.length !== dimensions.length || previous.width !== dimensions.width) {
@@ -159,7 +179,7 @@ const PieceContourEditor = (props) => {
       }));
       previousDimensions.current = dimensions;
     }
-  }, [dimensions.length, dimensions.width]);
+  }, [dimensions]);
   const updateForm = (field, value) => {
     setEditor((current) => ({ ...current, form: { ...current.form, [field]: value } }));
   };
@@ -196,8 +216,7 @@ const PieceContourEditor = (props) => {
       notchDepth: boundedPreviewValue(editor.form.notchDepth, previewWidth)
     })
   };
-  const onSubmit = (event) => {
-    event.preventDefault();
+  const saveContour = () => {
     if (validation.canonical) props.onSave?.(validation.canonical);
   };
   return (
@@ -210,7 +229,7 @@ const PieceContourEditor = (props) => {
         </div>
         <span className={styles.statusBadge}>{source !== null ? 'Edición' : 'Nueva'}</span>
       </header>
-      <form onSubmit={onSubmit} onKeyDown={(event) => { if (event.key === 'Enter' && event.target.tagName !== 'BUTTON') event.preventDefault(); }}>
+      <div onKeyDown={(event) => { if (event.key === 'Enter' && event.target.tagName !== 'BUTTON') event.preventDefault(); }}>
         <div className={styles.layout}>
           <div className={styles.formColumn}>
             <section className={styles.panel} aria-labelledby={`${editorId}-dimensions`}>
@@ -282,9 +301,9 @@ const PieceContourEditor = (props) => {
         </section>
         <footer className={styles.actions}>
           <button className={styles.cancel} type="button" onClick={props.onCancel}>{props.cancelLabel || 'Cancelar'}</button>
-          <button className={styles.save} type="submit" disabled={!validation.canonical || props.saving}>{props.saving ? 'Guardando…' : (props.saveLabel || 'Guardar contorno')}</button>
+          <button className={styles.save} type="button" disabled={!validation.canonical || props.saving} onClick={saveContour}>{props.saving ? 'Guardando…' : (props.saveLabel || 'Guardar contorno')}</button>
         </footer>
-      </form>
+      </div>
     </section>
   );
 };

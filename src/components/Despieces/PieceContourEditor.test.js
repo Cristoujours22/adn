@@ -113,6 +113,21 @@ describe('PieceContourEditor', () => {
     expect(onSave.mock.calls[0][0].payload).not.toHaveProperty('notchWidthMm');
     expect(JSON.stringify(initial)).toContain('0.75');
   });
+  test('saves without submitting an ancestor project form', () => {
+    const onSave = jest.fn();
+    const onProjectSubmit = jest.fn((event) => event.preventDefault());
+
+    render(
+      <form aria-label="Proyecto" onSubmit={onProjectSubmit}>
+        <PieceContourEditor lengthMm={1200} widthMm={800} onSave={onSave} />
+      </form>
+    );
+
+    save();
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onProjectSubmit).not.toHaveBeenCalled();
+  });
   test('prevents cancelable native Enter on numeric and select controls without saving', () => {
     const onSave = jest.fn();
     renderEditor({ onSave });

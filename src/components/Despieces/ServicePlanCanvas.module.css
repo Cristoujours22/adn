@@ -23,6 +23,14 @@
   vector-effect: non-scaling-stroke;
 }
 
+.edgeSelection {
+  fill: none;
+  stroke: #d9480f;
+  stroke-width: 8;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
 .dimensions {
   overflow: visible;
 }

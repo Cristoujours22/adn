@@ -21,6 +21,10 @@ const cloneValue = (value) => {
 const isRecord = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 
+export const EDGE_OPERATION_SCOPES = Object.freeze(['edge', 'internal-edge']);
+const LEGACY_EDGE_SCOPE = 'edge-treatment';
+const EDGE_TREATMENT_PRIMITIVE = 'edge-treatment';
+
 const getExplicitContourSnapshot = (row) => {
   if (isRecord(row) && hasOwn(row, 'contourSnapshot') && row.contourSnapshot !== undefined) {
     return { provided: true, value: row.contourSnapshot };
@@ -89,6 +93,45 @@ const compactGeometryDefinition = (geometry) => {
   };
 };
 
+const getOperationEdgeTargets = (operation) => {
+  const candidate = operation?.edgeTargets
+    ?? operation?.selectedSegmentIds
+    ?? operation?.selectedEdges;
+  if (!Array.isArray(candidate)) return null;
+  return Array.from(new Set(
+    candidate
+      .filter((value) => typeof value === 'string' && value.trim())
+      .map((value) => value.trim())
+  ));
+};
+
+export const isEdgeTreatmentOperation = (operation) => {
+  const scope = String(
+    operation?.planProfile?.scope
+      || operation?.geometry?.scope
+      || operation?.geometryDefinition?.scope
+      || ''
+  ).trim().toLowerCase();
+  const geometryId = operation?.geometryId;
+  const profileGeometry = operation?.planProfile?.geometries?.find(
+    (geometry) => geometry?.id === geometryId
+  );
+  const primitive = String(
+    operation?.primitive
+      || operation?.geometryPrimitive
+      || operation?.geometry?.primitive
+      || profileGeometry?.primitive
+      || operation?.geometryDefinition?.primitive
+      || ''
+  ).trim().toLowerCase();
+  const hasTargetArray = getOperationEdgeTargets(operation) !== null;
+
+  if (EDGE_OPERATION_SCOPES.includes(scope)) return true;
+  if (primitive === EDGE_TREATMENT_PRIMITIVE) return true;
+  if (scope === LEGACY_EDGE_SCOPE) return hasTargetArray;
+  return !scope && hasTargetArray;
+};
+
 const getOperationGeometryDefinition = (operation) => {
   const savedGeometry = operation?.geometryDefinition;
   if (savedGeometry && savedGeometry.id === operation?.geometryId) {
@@ -131,12 +174,15 @@ export const compactServicePlan = (plan) => {
           ? group.operations.map((operation) => {
             if (!isRecord(operation)) return operation;
             const geometryDefinition = getOperationGeometryDefinition(operation);
+            const edgeTargets = getOperationEdgeTargets(operation);
             const compactOperation = { ...operation };
             delete compactOperation.planProfile;
             delete compactOperation.geometryDefinition;
-            return geometryDefinition
-              ? { ...compactOperation, geometryDefinition }
-              : compactOperation;
+            return {
+              ...compactOperation,
+              ...(geometryDefinition ? { geometryDefinition } : {}),
+              ...(edgeTargets ? { edgeTargets } : {})
+            };
           })
           : group.operations
       }))
@@ -306,13 +352,15 @@ const reconcileOperation = (freshOperation, existingOperation) => {
       ))
     : null;
 
+  const savedEdgeTargets = getOperationEdgeTargets(existingOperation);
   return {
     ...freshOperation,
     ...(runtimeProfile ? { planProfile: runtimeProfile } : {}),
     id: existingOperation.id || freshOperation.id,
     geometryId: canPreserveGeometry ? existingOperation.geometryId : null,
     parameters: canPreserveGeometry ? cloneValue(existingOperation.parameters || {}) : {},
-    ...(geometryDefinition ? { geometryDefinition } : {})
+    ...(geometryDefinition ? { geometryDefinition } : {}),
+    ...(savedEdgeTargets ? { edgeTargets: savedEdgeTargets } : {})
   };
 };
 
@@ -320,7 +368,8 @@ const getOperationIdentitySignature = (operation) => JSON.stringify({
   id: operation?.id || null,
   serviceId: operation?.serviceId || null,
   geometryId: operation?.geometryId || null,
-  parameters: operation?.parameters || {}
+  parameters: operation?.parameters || {},
+  edgeTargets: getOperationEdgeTargets(operation) || []
 });
 
 const getGroupIdentitySignature = (group) => JSON.stringify(

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  isEdgeTreatmentOperation,
   mergeIdenticalPlanGroups,
   splitPlanUnits
 } from '../../utils/servicePlans';
@@ -105,14 +106,54 @@ const hasRequiredParameterValue = (value) => {
   return Number.isFinite(numericValue) && numericValue >= 0;
 };
 
+const getOperationGeometries = (operation) => {
+  if (Array.isArray(operation?.planProfile?.geometries)) return operation.planProfile.geometries;
+  return operation?.geometryDefinition ? [operation.geometryDefinition] : [];
+};
+
+const getOperationEdgeTargets = (operation) => {
+  const candidate = operation?.edgeTargets
+    ?? operation?.selectedSegmentIds
+    ?? operation?.selectedEdges;
+  if (!Array.isArray(candidate)) return [];
+  return Array.from(new Set(
+    candidate
+      .filter((value) => typeof value === 'string' && value.trim())
+      .map((value) => value.trim())
+  ));
+};
+
 const operationHasMissingRequiredParameter = (operation) => {
-  const geometry = operation?.planProfile?.geometries?.find(
+  const geometry = getOperationGeometries(operation).find(
     (candidate) => candidate.id === operation.geometryId
   );
   return Boolean(geometry?.parameters?.some(
     (parameter) => parameter.required
       && !hasRequiredParameterValue(operation.parameters?.[parameter.id])
   ));
+};
+
+const getContourSegments = (snapshot, piece) => {
+  if (!snapshot) return [];
+  const rendered = renderGeometryTemplate(snapshot, {
+    widthMm: piece.lengthMm,
+    heightMm: piece.widthMm,
+    viewport: { width: 320, height: 230 }
+  });
+  return rendered.ok && rendered.kind === 'piece-contour' ? rendered.segments : [];
+};
+
+const getInvalidEdgeTargets = (draft, contourSegments, hasValidContour) => {
+  const segmentIds = new Set(
+    (hasValidContour ? contourSegments : []).map((segment) => segment.id)
+  );
+  const operations = Array.isArray(draft?.groups)
+    ? draft.groups.flatMap((group) => Array.isArray(group?.operations) ? group.operations : [])
+    : [];
+  return operations
+    .filter(isEdgeTreatmentOperation)
+    .flatMap((operation) => getOperationEdgeTargets(operation))
+    .filter((target) => !hasValidContour || !segmentIds.has(target));
 };
 
 const updateOperation = (plan, groupId, operationId, updater) => ({
@@ -178,16 +219,31 @@ const ServicePlanEditor = ({
 
   const selectedGroup = getSelectedGroup(draft, selectedGroupId);
   const selectedOperation = getSelectedOperation(selectedGroup, selectedOperationId);
-  const geometries = selectedOperation?.planProfile?.geometries || [];
+  const geometries = getOperationGeometries(selectedOperation);
   const selectedGeometry = geometries.find(
     (geometry) => geometry.id === selectedOperation?.geometryId
   ) || null;
+  const piece = resolvePiece(draft?.piece, row);
+  const contourSnapshot = piece.contourSnapshot;
+  const contourState = getContourState(contourSnapshot, piece);
+  const hasContourSnapshot = contourState.hasSnapshot;
+  const hasValidContour = contourState.isValid;
+  const contourSegments = hasValidContour ? getContourSegments(contourSnapshot, piece) : [];
+  const invalidEdgeTargets = getInvalidEdgeTargets(draft, contourSegments, hasValidContour);
+  const hasInvalidEdgeTargets = invalidEdgeTargets.length > 0;
   const hasPendingProfile = Boolean(
-    draft?.groups?.some((group) => group.operations?.some((operation) => !operation.planProfile))
+    draft?.groups?.some((group) => group.operations?.some((operation) => (
+      !operation.planProfile
+      && !operation.geometryDefinition
+      && !isEdgeTreatmentOperation(operation)
+    )))
   );
   const hasUnconfiguredGeometry = Boolean(
     draft?.groups?.some((group) => group.operations?.some((operation) => (
-      operation.planProfile && !operation.geometryId
+      operation.planProfile
+      && !isEdgeTreatmentOperation(operation)
+      && !operation.geometryId
+      && !operation.geometryDefinition
     )))
   );
   const hasMissingRequiredParameters = Boolean(
@@ -195,7 +251,12 @@ const ServicePlanEditor = ({
   );
   const applyDisabled = Boolean(
     draft?.groups?.some((group) => group.operations?.length > 0)
-    && (hasPendingProfile || hasUnconfiguredGeometry || hasMissingRequiredParameters)
+    && (
+      hasPendingProfile
+      || hasUnconfiguredGeometry
+      || hasMissingRequiredParameters
+      || hasInvalidEdgeTargets
+    )
   );
 
   const title = useMemo(() => {
@@ -241,6 +302,23 @@ const ServicePlanEditor = ({
     setExportStatus(null);
   };
 
+  const toggleEdgeTarget = (segmentId) => {
+    if (!selectedGroup || !selectedOperation) return;
+    setDraft((current) => updateOperation(
+      current,
+      selectedGroup.id,
+      selectedOperation.id,
+      (operation) => {
+        const currentTargets = getOperationEdgeTargets(operation);
+        const edgeTargets = currentTargets.includes(segmentId)
+          ? currentTargets.filter((value) => value !== segmentId)
+          : [...currentTargets, segmentId];
+        return { ...operation, edgeTargets };
+      }
+    ));
+    setExportStatus(null);
+  };
+
   const toggleUnit = (unitIndex) => {
     setSelectedUnits((current) => (
       current.includes(unitIndex)
@@ -275,11 +353,11 @@ const ServicePlanEditor = ({
     setExportStatus(result.ok ? 'SVG descargado.' : result.error);
   };
 
-  const piece = resolvePiece(draft?.piece, row);
-  const contourSnapshot = piece.contourSnapshot;
-  const contourState = getContourState(contourSnapshot, piece);
-  const hasContourSnapshot = contourState.hasSnapshot;
-  const hasValidContour = contourState.isValid;
+  const isSelectedEdgeOperation = isEdgeTreatmentOperation(selectedOperation);
+  const selectedEdgeTargets = getOperationEdgeTargets(selectedOperation);
+  const unvalidatedSelectedEdgeTargets = selectedEdgeTargets.filter((target) => (
+    !hasValidContour || !contourSegments.some((segment) => segment.id === target)
+  ));
   const openContourEditor = () => setIsContourEditorOpen(true);
   const closeContourEditor = () => {
     setIsContourEditorOpen(false);
@@ -325,6 +403,8 @@ const ServicePlanEditor = ({
         <ServicePlanCanvas
           piece={piece}
           operation={selectedOperation}
+          operations={selectedGroup?.operations}
+          plan={draft}
           svgRef={canvasRef}
         />
         <section className={`${styles.section} ${styles.contourSection}`} aria-labelledby="service-plan-contour">
@@ -427,12 +507,12 @@ const ServicePlanEditor = ({
           {!selectedOperation && (
             <p className={styles.status} role="status">No se detectaron servicios; podés organizar las piezas y configurar servicios después.</p>
           )}
-          {selectedOperation && !selectedOperation.planProfile && (
+          {selectedOperation && !selectedOperation.planProfile && !selectedOperation.geometryDefinition && (
             <p className={styles.status} role="status">
               Este servicio no tiene geometrías declaradas. Configurá su perfil antes de aplicar el plano.
             </p>
           )}
-          {selectedOperation?.planProfile && (
+          {selectedOperation && (selectedOperation.planProfile || selectedOperation.geometryDefinition) && (
             <>
               {selectedGroup.operations.length > 1 && (
                 <label className={styles.field}>
@@ -450,19 +530,21 @@ const ServicePlanEditor = ({
                   </select>
                 </label>
               )}
-              <label className={styles.field}>
-                <span>Geometría</span>
-                <select
-                  aria-label="Geometría"
-                  value={selectedOperation.geometryId || ''}
-                  onChange={(event) => chooseGeometry(event.target.value)}
-                >
-                  <option value="">Seleccionar geometría…</option>
-                  {geometries.map((geometry) => (
-                    <option key={geometry.id} value={geometry.id}>{geometry.label}</option>
-                  ))}
-                </select>
-              </label>
+              {geometries.length > 0 && (
+                <label className={styles.field}>
+                  <span>Geometría</span>
+                  <select
+                    aria-label="Geometría"
+                    value={selectedOperation.geometryId || ''}
+                    onChange={(event) => chooseGeometry(event.target.value)}
+                  >
+                    <option value="">Seleccionar geometría…</option>
+                    {geometries.map((geometry) => (
+                      <option key={geometry.id} value={geometry.id}>{geometry.label}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {selectedGeometry?.parameters?.map((parameter) => (
                 <label className={styles.field} key={parameter.id}>
                   <span>{parameter.label}{parameter.unit === 'mm' ? ' (mm)' : parameter.unit === 'degrees' ? ' (°)' : ''}</span>
@@ -481,9 +563,54 @@ const ServicePlanEditor = ({
                   Completá los parámetros obligatorios con valores válidos no negativos antes de aplicar el plano.
                 </p>
               )}
+              {isSelectedEdgeOperation && (
+                <fieldset className={styles.edgeTargets}>
+                  <legend>Líneas de canto para tratamiento de borde</legend>
+                  {hasValidContour ? (
+                    <div className={styles.edgeTargetList}>
+                      {contourSegments.map((segment) => (
+                        <label className={styles.edgeTarget} key={segment.id}>
+                          <input
+                            type="checkbox"
+                            checked={selectedEdgeTargets.includes(segment.id)}
+                            onChange={() => toggleEdgeTarget(segment.id)}
+                          />
+                          {segment.ariaLabel}
+                        </label>
+                      ))}
+                      {unvalidatedSelectedEdgeTargets.map((target) => (
+                        <label className={styles.edgeTarget} key={`missing-${target}`}>
+                          <input
+                            type="checkbox"
+                            checked
+                            onChange={() => toggleEdgeTarget(target)}
+                          />
+                          Línea guardada no disponible ({target})
+                        </label>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className={styles.edgeHelp} role="status">
+                      Guardá un contorno real para poder seleccionar líneas de canto.
+                    </p>
+                  )}
+                </fieldset>
+              )}
             </>
           )}
         </section>
+        {hasInvalidEdgeTargets && (
+          <p
+            className={styles.status}
+            data-testid="service-plan-edge-target-validation"
+            role="status"
+            aria-live="polite"
+          >
+            {hasValidContour
+              ? 'Hay líneas guardadas que ya no existen en el contorno real actual. Revisá y seleccioná nuevamente las líneas antes de aplicar el plano.'
+              : 'No hay un contorno real válido para validar las líneas guardadas. Revisá el contorno y seleccioná nuevamente las líneas antes de aplicar el plano.'}
+          </p>
+        )}
       </div>
 
       <footer className={styles.footer}>
