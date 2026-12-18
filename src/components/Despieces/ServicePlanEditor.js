@@ -7,10 +7,79 @@ import {
   createServicePlanFilename,
   downloadServicePlanSvg
 } from '../../utils/servicePlanExport';
+import { renderGeometryTemplate } from '../../utils/geometryTemplateRendering';
+import {
+  MAX_PHYSICAL_PARAMETER_MM,
+  validateGeometryTemplate
+} from '../../utils/geometryTemplates';
 import ServicePlanCanvas from './ServicePlanCanvas';
+import PieceContourEditor from './PieceContourEditor';
 import styles from './ServicePlanEditor.module.css';
 
+const DEFAULT_LENGTH_MM = 1000;
+const DEFAULT_WIDTH_MM = 700;
+
 const clonePlan = (plan) => JSON.parse(JSON.stringify(plan));
+
+const isFinitePositive = (value) => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 && parsed <= MAX_PHYSICAL_PARAMETER_MM;
+};
+
+const firstPositiveNumber = (...values) => {
+  const value = values.find(isFinitePositive);
+  return value == null ? null : Number(value);
+};
+
+const asPositiveInteger = (value, fallback = 1) => {
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+};
+
+const resolvePiece = (piece, row) => {
+  const source = piece && typeof piece === 'object' && !Array.isArray(piece) ? piece : {};
+  return {
+    ...source,
+    quantity: asPositiveInteger(source.quantity, asPositiveInteger(row?.cant, 1)),
+    lengthMm: firstPositiveNumber(
+      source.lengthMm,
+      source.length,
+      source.largo,
+      row?.lengthMm,
+      row?.length,
+      row?.largo
+    ) || DEFAULT_LENGTH_MM,
+    widthMm: firstPositiveNumber(
+      source.widthMm,
+      source.width,
+      source.ancho,
+      row?.widthMm,
+      row?.width,
+      row?.ancho
+    ) || DEFAULT_WIDTH_MM
+  };
+};
+
+const getContourState = (snapshot, piece) => {
+  if (snapshot === undefined || snapshot === null) {
+    return { hasSnapshot: false, isValid: false };
+  }
+
+  try {
+    const canonical = validateGeometryTemplate(snapshot);
+    const rendered = renderGeometryTemplate(canonical, {
+      widthMm: piece.lengthMm,
+      heightMm: piece.widthMm,
+      viewport: { width: 320, height: 230 }
+    });
+    return {
+      hasSnapshot: true,
+      isValid: Boolean(rendered.ok && rendered.kind === 'piece-contour')
+    };
+  } catch (error) {
+    return { hasSnapshot: true, isValid: false };
+  }
+};
 
 const formatUnitIndexes = (unitIndexes = []) => {
   if (unitIndexes.length === 1) return `Pieza ${unitIndexes[0]}`;
@@ -74,7 +143,9 @@ const ServicePlanEditor = ({
   );
   const [selectedUnits, setSelectedUnits] = useState([]);
   const [exportStatus, setExportStatus] = useState(null);
+  const [isContourEditorOpen, setIsContourEditorOpen] = useState(false);
   const closeButtonRef = useRef(null);
+  const contourTriggerRef = useRef(null);
   const canvasRef = useRef(null);
 
   useEffect(() => {
@@ -85,8 +156,25 @@ const ServicePlanEditor = ({
     setSelectedOperationId(nextDraft.groups?.[0]?.operations?.[0]?.id || null);
     setSelectedUnits([]);
     setExportStatus(null);
+    setIsContourEditorOpen(false);
     requestAnimationFrame(() => closeButtonRef.current?.focus());
   }, [isOpen, plan]);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const handleEscape = (event) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      if (isContourEditorOpen) {
+        setIsContourEditorOpen(false);
+        requestAnimationFrame(() => contourTriggerRef.current?.focus());
+        return;
+      }
+      onClose?.();
+    };
+    document.addEventListener('keydown', handleEscape);
+    return () => document.removeEventListener('keydown', handleEscape);
+  }, [isContourEditorOpen, isOpen, onClose]);
 
   const selectedGroup = getSelectedGroup(draft, selectedGroupId);
   const selectedOperation = getSelectedOperation(selectedGroup, selectedOperationId);
@@ -187,6 +275,32 @@ const ServicePlanEditor = ({
     setExportStatus(result.ok ? 'SVG descargado.' : result.error);
   };
 
+  const piece = resolvePiece(draft?.piece, row);
+  const contourSnapshot = piece.contourSnapshot;
+  const contourState = getContourState(contourSnapshot, piece);
+  const hasContourSnapshot = contourState.hasSnapshot;
+  const hasValidContour = contourState.isValid;
+  const openContourEditor = () => setIsContourEditorOpen(true);
+  const closeContourEditor = () => {
+    setIsContourEditorOpen(false);
+    requestAnimationFrame(() => contourTriggerRef.current?.focus());
+  };
+  const saveContour = (nextContour) => {
+    setDraft((current) => ({
+      ...current,
+      piece: { ...resolvePiece(current?.piece, row), contourSnapshot: nextContour }
+    }));
+    setExportStatus(null);
+    closeContourEditor();
+  };
+  const restoreRectangularContour = () => {
+    setDraft((current) => ({
+      ...current,
+      piece: { ...resolvePiece(current?.piece, row), contourSnapshot: null }
+    }));
+    setExportStatus(null);
+  };
+
   return (
     <aside
       aria-label={title}
@@ -199,7 +313,7 @@ const ServicePlanEditor = ({
           <p className={styles.eyebrow}>Plano de servicios</p>
           <h2>{row?.detalle || 'Pieza sin detalle'}</h2>
           <p className={styles.dimensions}>
-            {draft.piece.lengthMm} × {draft.piece.widthMm} mm · {draft.piece.quantity} {draft.piece.quantity === 1 ? 'pieza' : 'piezas'}
+            {piece.lengthMm} × {piece.widthMm} mm · {piece.quantity} {piece.quantity === 1 ? 'pieza' : 'piezas'}
           </p>
         </div>
         <button ref={closeButtonRef} type="button" className={styles.close} onClick={onClose}>
@@ -209,10 +323,52 @@ const ServicePlanEditor = ({
 
       <div className={styles.body}>
         <ServicePlanCanvas
-          piece={draft.piece}
+          piece={piece}
           operation={selectedOperation}
           svgRef={canvasRef}
         />
+        <section className={`${styles.section} ${styles.contourSection}`} aria-labelledby="service-plan-contour">
+          <h3 id="service-plan-contour">Contorno real de la pieza</h3>
+          <p
+            className={styles.contourHelp}
+            data-testid="service-plan-contour-status"
+            role={hasContourSnapshot && !hasValidContour ? 'status' : undefined}
+          >
+            {hasValidContour
+              ? 'El plano usa un contorno personalizado guardado para esta pieza.'
+              : hasContourSnapshot
+                ? 'No se pudo mostrar el contorno personalizado; se usa el rectángulo original.'
+                : 'El plano usa el rectángulo original hasta que guardes un contorno personalizado.'}
+          </p>
+          <div className={styles.contourActions}>
+            <button
+              ref={contourTriggerRef}
+              type="button"
+              className={styles.secondary}
+              aria-controls="service-plan-contour-editor"
+              aria-expanded={isContourEditorOpen}
+              onClick={openContourEditor}
+            >
+              {hasValidContour ? 'Editar contorno de pieza' : hasContourSnapshot ? 'Reparar contorno de pieza' : 'Crear contorno de pieza'}
+            </button>
+            {hasContourSnapshot && (
+              <button type="button" className={styles.secondary} onClick={restoreRectangularContour}>
+                Restaurar rectángulo
+              </button>
+            )}
+          </div>
+          {isContourEditorOpen && (
+            <div id="service-plan-contour-editor" className={styles.contourEditorPanel}>
+              <PieceContourEditor
+                initialContour={hasValidContour ? contourSnapshot : null}
+                lengthMm={piece.lengthMm}
+                widthMm={piece.widthMm}
+                onCancel={closeContourEditor}
+                onSave={saveContour}
+              />
+            </div>
+          )}
+        </section>
         <button type="button" className={styles.secondary} onClick={handleExport}>
           Descargar SVG
         </button>
@@ -228,7 +384,7 @@ const ServicePlanEditor = ({
             </button>
           </div>
           <div className={styles.groupTabs}>
-            {draft.groups.map((group) => (
+            {(draft.groups || []).map((group) => (
               <button
                 key={group.id}
                 type="button"

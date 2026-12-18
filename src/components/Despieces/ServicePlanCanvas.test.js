@@ -2,6 +2,33 @@ import React from 'react';
 import { render, screen } from '@testing-library/react';
 import ServicePlanCanvas from './ServicePlanCanvas';
 
+const lContour = {
+  id: 'piece-l-contour',
+  schemaVersion: 1,
+  templateVersion: 1,
+  name: 'Pieza L',
+  kind: 'piece-contour',
+  payload: {
+    closed: true,
+    points: [
+      { id: 'p-1', xRatio: 0, yRatio: 0 },
+      { id: 'p-2', xRatio: 1, yRatio: 0 },
+      { id: 'p-3', xRatio: 1, yRatio: 0.5 },
+      { id: 'p-4', xRatio: 0.5, yRatio: 0.5 },
+      { id: 'p-5', xRatio: 0.5, yRatio: 1 },
+      { id: 'p-6', xRatio: 0, yRatio: 1 }
+    ],
+    segments: [
+      { id: 's-1', startPointId: 'p-1', endPointId: 'p-2', kind: 'line' },
+      { id: 's-2', startPointId: 'p-2', endPointId: 'p-3', kind: 'line' },
+      { id: 's-3', startPointId: 'p-3', endPointId: 'p-4', kind: 'line' },
+      { id: 's-4', startPointId: 'p-4', endPointId: 'p-5', kind: 'line' },
+      { id: 's-5', startPointId: 'p-5', endPointId: 'p-6', kind: 'line' },
+      { id: 's-6', startPointId: 'p-6', endPointId: 'p-1', kind: 'line' }
+    ]
+  }
+};
+
 describe('ServicePlanCanvas', () => {
   test('renders an accessible, fitted CAD piece with external millimetre dimensions', () => {
     render(
@@ -112,6 +139,51 @@ describe('ServicePlanCanvas', () => {
 
     expect(screen.getByRole('img', { name: /plano cad de pieza/i })).toHaveTextContent('600 mm');
     expect(screen.getByTestId('service-plan-geometry-chamfer')).toBeInTheDocument();
+  });
+
+  test('renders a valid piece snapshot as the scaled L base contour above the rectangle fallback', () => {
+    render(
+      <ServicePlanCanvas
+        piece={{ lengthMm: 600, widthMm: 400, contourSnapshot: lContour }}
+        operation={{ primitive: 'circle', parameters: { diameter: 80 } }}
+      />
+    );
+
+    const canvas = screen.getByRole('img', { name: /plano cad de pieza/i });
+    const contour = screen.getByTestId('service-plan-piece-contour');
+    expect(contour).toHaveAttribute('d', 'M 0 8.333333 L 320 8.333333 L 320 115 L 160 115 L 160 221.666666 L 0 221.666666 Z');
+    expect(contour.parentElement).toHaveAttribute('transform', 'translate(90 64)');
+    expect(canvas.querySelector('[data-testid="service-plan-piece-rectangle"]')).not.toBeInTheDocument();
+    expect(canvas.innerHTML.indexOf('service-plan-piece-contour')).toBeLessThan(
+      canvas.innerHTML.indexOf('service-plan-geometry-circle')
+    );
+  });
+
+  test.each([undefined, null])('keeps the exact rectangular fallback for a %s contour snapshot', (contourSnapshot) => {
+    const piece = { lengthMm: 600, widthMm: 400 };
+    if (contourSnapshot !== undefined) piece.contourSnapshot = contourSnapshot;
+    render(<ServicePlanCanvas piece={piece} />);
+
+    const canvas = screen.getByRole('img', { name: /plano cad de pieza/i });
+    expect(screen.getByTestId('service-plan-piece-rectangle')).toBeInTheDocument();
+    expect(screen.queryByTestId('service-plan-piece-contour')).not.toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(canvas).toHaveTextContent('Pieza rectangular de 600 por 400 milímetros');
+  });
+
+  test('falls back to the rectangle and warns accessibly for an invalid snapshot without mutating it', () => {
+    const invalidSnapshot = { ...lContour, payload: { ...lContour.payload, segments: [] } };
+    const original = JSON.stringify(invalidSnapshot);
+    render(
+      <ServicePlanCanvas
+        piece={{ lengthMm: 600, widthMm: 400, contourSnapshot: invalidSnapshot }}
+      />
+    );
+
+    expect(screen.getByTestId('service-plan-piece-rectangle')).toBeInTheDocument();
+    expect(screen.queryByTestId('service-plan-piece-contour')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(/contorno personalizado.*rectángulo/i);
+    expect(JSON.stringify(invalidSnapshot)).toBe(original);
   });
 
   test('keeps empty, invalid, and unsupported inputs safe and understandable', () => {
