@@ -1,0 +1,102 @@
+.preview {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: 220px;
+  overflow: visible;
+  border: 1px solid #cbd8e8;
+  border-radius: 9px;
+  background: #f8fbff;
+}
+
+.contour {
+  fill: #fff;
+  stroke: #263956;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.segment {
+  stroke: #087e8b;
+  stroke-linecap: round;
+  stroke-width: 3;
+  vector-effect: non-scaling-stroke;
+}
+
+.segment.selected,
+.segment.focused {
+  stroke: #cb5d48;
+  stroke-width: 5;
+}
+
+.serviceGeometry {
+  fill: #e8f4f5;
+  stroke: #087e8b;
+  stroke-width: 3;
+  vector-effect: non-scaling-stroke;
+}
+
+.handle {
+  fill: #fff;
+  stroke: #087e8b;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.handle.selected,
+.handle.focused {
+  fill: #cb5d48;
+  stroke: #7d3427;
+  stroke-width: 3;
+}
+
+.hitArea,
+.handleHitArea {
+  cursor: pointer;
+  fill: none;
+  opacity: 0;
+  pointer-events: stroke;
+  stroke: transparent;
+}
+
+.handleHitArea {
+  pointer-events: all;
+}
+
+.hitArea:focus-visible,
+.handleHitArea:focus-visible {
+  opacity: 1;
+  outline: none;
+  stroke: #f79009;
+  stroke-dasharray: 4 3;
+}
+
+.emptyState {
+  display: grid;
+  min-height: 120px;
+  place-items: center;
+  gap: 5px;
+  padding: 20px;
+  border: 1px dashed #d7dde7;
+  border-radius: 9px;
+  background: #f8fbff;
+  color: #536078;
+  text-align: center;
+}
+
+.emptyState strong {
+  color: #7a3e00;
+}
+
+.preview:focus-visible,
+.emptyState:focus-visible {
+  outline: 3px solid #f79009;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .preview,
+  .emptyState {
+    scroll-behavior: auto;
+  }
+}
